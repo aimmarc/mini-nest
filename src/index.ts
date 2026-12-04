@@ -20,3 +20,5 @@ console.log('---\n');
 import './examples/05-metadata';
 console.log('---\n');
 import './examples/06-simple-di';
+console.log('---\n');
+import './examples/07-native-router';

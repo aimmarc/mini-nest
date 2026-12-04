@@ -22,6 +22,7 @@ node dist/examples/04-parameter-decorator.js   # 单独跑某个示例
 | `04-parameter-decorator.ts` | 参数装饰器：`@required` + 方法装饰器联动校验 |
 | `05-metadata.ts` | `reflect-metadata` 基础：自定义元数据 `Reflect.defineMetadata` 与 `design:type` |
 | `06-simple-di.ts` | 综合实战：30 行迷你依赖注入容器（`design:paramtypes` 自动注入） |
+| `07-native-router.ts` | **原生路由基线**：Router + get/post/put/delete/patch 手动注册 + `:param` 匹配；装饰器版留作练习（提示在文件末尾） |
 
 ## 核心知识点
 
