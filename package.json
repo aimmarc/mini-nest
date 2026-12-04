@@ -1,0 +1,19 @@
+{
+  "name": "ts-decorator-lab",
+  "version": "0.1.0",
+  "description": "TypeScript 装饰器学习实验室：class/method/property/parameter 装饰器 + reflect-metadata",
+  "private": true,
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "npm run build && node dist/index.js",
+    "ex": "npm run build && node"
+  },
+  "dependencies": {
+    "reflect-metadata": "^0.2.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}
