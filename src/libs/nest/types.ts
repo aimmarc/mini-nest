@@ -1,0 +1,81 @@
+/**
+ * 公共类型模块 —— 项目内所有类型与元数据 key 集中在这里
+ */
+
+// ── 基础类型 ────────────────────────────────────────────────
+
+/** 类的构造函数类型 */
+export type Constructor<T = unknown> = new (...args: any[]) => T;
+
+/** HTTP 方法 */
+export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
+
+// ── 路由 ────────────────────────────────────────────────────
+
+/** 方法装饰器登记到原型上的路由信息 */
+export interface RouteInfo {
+  type: HttpMethod;
+  url: string;
+  /** 处理该路由的类方法名 */
+  name: string;
+  message?: string;
+}
+
+/** 实例化后的控制器 + 路由信息，供 Koa 分发 */
+export interface RouteEntry {
+  /** 控制器实例（any：动态调方法） */
+  target: any;
+  routeInfo: RouteInfo;
+}
+
+// ── 参数装饰器 ──────────────────────────────────────────────
+
+/** 参数装饰器取值来源 */
+export type ArgSource = "param" | "query" | "body" | "headers";
+
+/** 参数装饰器登记的元数据（声明阶段记账，消费在 route.ts 包装方法里） */
+export interface ArgMeta {
+  /** 所属方法名 */
+  propertyKey: string;
+  /** 参数位置（消费侧对号入座） */
+  index: number;
+  /** 从 ctx 哪里取值 */
+  source: ArgSource;
+  /** source 内部的键；@Body 不传 key 时取整个 body */
+  key?: string;
+}
+
+// ── 模块 ────────────────────────────────────────────────────
+
+/** 用 token 注册的非类提供者 */
+export type ProviderDefinition =
+  | { provide: string; useFactory: () => unknown }
+  | { provide: string; useValue: unknown };
+
+/** 模块可登记的提供者集合 */
+export type Providers = Array<Constructor<any> | ProviderDefinition>;
+
+/** @Module 装饰器的元数据 */
+export interface ModuleMetadataType {
+  imports?: Array<Constructor<any>>;
+  controllers?: Array<Constructor<any>>;
+  providers?: Providers;
+  exports?: Providers;
+  repositories?: Array<Constructor<any>>;
+}
+
+// ── 元数据 key（集中管理，避免各文件魔法字符串） ────────────
+
+export const METADATA_KEYS = {
+  controller: "__nest_controller__",
+  method: "__nest_method_key__",
+  /** 参数装饰器登记表（Param/Query/Body/Headers 共用） */
+  args: "__nest_args_key__",
+  injectable: "__injectable__",
+  global: "__injectable_global__",
+  controllers: "controllers",
+  providers: "providers",
+  repositories: "repositories",
+  /** tsc emitDecoratorMetadata 自动写入的构造器参数类型 */
+  paramtypes: "design:paramtypes",
+} as const;

@@ -1,18 +1,24 @@
 {
-  "name": "ts-decorator-lab",
+  "name": "mini-nest",
   "version": "0.1.0",
-  "description": "TypeScript 装饰器学习实验室：class/method/property/parameter 装饰器 + reflect-metadata",
+  "description": "手写迷你 NestJS：装饰器 + reflect-metadata + Koa，从零理解 IoC/DI 与路由装饰器的实现原理",
   "private": true,
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
     "start": "npm run build && node dist/index.js",
+    "serve": "npm run build && node dist/index.js serve",
     "ex": "npm run build && node"
   },
   "dependencies": {
-    "reflect-metadata": "^0.2.2"
+    "koa": "^2.16.4",
+    "koa-bodyparser": "^4.4.1",
+    "reflect-metadata": "^0.2.2",
+    "uuid": "^14.0.3"
   },
   "devDependencies": {
+    "@types/koa": "^3.0.3",
+    "@types/koa-bodyparser": "^4.3.13",
     "@types/node": "^22.10.0",
     "typescript": "^5.7.0"
   }

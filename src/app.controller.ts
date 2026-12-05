@@ -1,0 +1,49 @@
+/**
+ * 应用控制器：演示 mini-nest 的路由与参数装饰器。
+ *
+ * 路由一览：
+ *   GET  /health            无参数装饰器（整个 ctx 传入，向后兼容写法）
+ *   GET  /app/test/:name    @Param + @Query 混用
+ *   POST /app/postTest      @Body 取单字段
+ */
+import { AppService } from "./app.service";
+import { Body, Controller, Get, Param, Post, Query } from "./libs/nest";
+import { UserService } from "./user.service";
+
+@Controller
+class AppController {
+  constructor(
+    /** 构造器注入：依赖由 resolveDependencies 按 design:paramtypes 自动解析 */
+    readonly appService: AppService,
+    readonly userService: UserService,
+  ) {}
+
+  /** 探活路由：无参数装饰器时包装层直接传 ctx */
+  @Get("/health")
+  health() {
+    return {
+      code: 200,
+      message: "health is ok !",
+    };
+  }
+
+  /** 路径参数 + 查询参数混用 */
+  @Get("/app/test/:name")
+  test(@Query("id") id: string, @Param("name") name: string) {
+    return {
+      code: 200,
+      message: `the test id is ${id} and the name is ${name}`,
+    };
+  }
+
+  /** 请求体单字段取值 */
+  @Post("/app/postTest")
+  postTest(@Body("id") id: string) {
+    return {
+      code: 200,
+      message: `the post test id is ${id}`,
+    };
+  }
+}
+
+export default AppController;
