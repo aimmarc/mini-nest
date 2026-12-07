@@ -1,4 +1,4 @@
-import { ModuleMetadataType } from "../types";
+import { METADATA_KEYS, ModuleMetadataType } from "../types";
 
 /**
  * @Module 模块装饰器：把元数据（controllers / providers 等）登记到模块类上，
@@ -6,14 +6,17 @@ import { ModuleMetadataType } from "../types";
  */
 export const Module = (metadata: ModuleMetadataType = {}): ClassDecorator => {
   return (target) => {
-    for (const property of Object.keys(
-      metadata,
-    ) as Array<keyof ModuleMetadataType>) {
+    for (const property of Object.keys(metadata) as Array<
+      keyof ModuleMetadataType
+    >) {
       const value = metadata[property];
       if (value) {
         // repositories 视作 controllers 的别名，统一登记
         const key = property === "repositories" ? "controllers" : property;
         Reflect.defineMetadata(key, value, target);
+        Reflect.defineMetadata(METADATA_KEYS.module, true, target);
+        if (metadata.global)
+          Reflect.defineMetadata(METADATA_KEYS.global, true, target);
       }
     }
   };

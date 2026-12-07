@@ -8,7 +8,9 @@ import { UserService } from "./user.service";
 
 @Injectable()
 export class AppService {
-  constructor(readonly userService: UserService) {}
+  constructor(readonly userService: UserService) {
+    console.log("userService", userService.aaa);
+  }
 
   /** 空方法：仅用于验证注入成功（controller 里访问 appService.test） */
   test() {}

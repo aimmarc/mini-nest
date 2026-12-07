@@ -8,15 +8,20 @@
  */
 import { AppService } from "./app.service";
 import { Body, Controller, Get, Param, Post, Query } from "./libs/nest";
-import { UserService } from "./user.service";
+import { LoggerService } from "./logger.service";
+import { MenuService } from "./menu.service";
 
 @Controller
 class AppController {
   constructor(
     /** 构造器注入：依赖由 resolveDependencies 按 design:paramtypes 自动解析 */
     readonly appService: AppService,
-    readonly userService: UserService,
-  ) {}
+    // readonly userService: UserService,
+    readonly menuService: MenuService,
+    readonly loggerService: LoggerService,
+  ) {
+    console.log(menuService.menu, "menuService");
+  }
 
   /** 探活路由：无参数装饰器时包装层直接传 ctx */
   @Get("/health")

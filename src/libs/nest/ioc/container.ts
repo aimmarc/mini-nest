@@ -26,3 +26,17 @@ export class Container {
     return this.providers.get(key);
   }
 }
+
+export class ModuleContainer {
+  private providers = new Map<Constructor<any>, any>();
+
+  /** 登记一个提供者实例（仅在首次实例化后调用） */
+  append(key: Constructor<any>, instance: any) {
+    this.providers.set(key, instance);
+  }
+
+  /** 按类查询已缓存的实例，未登记返回 undefined */
+  get(key: Constructor<any>): any {
+    return this.providers.get(key);
+  }
+}

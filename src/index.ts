@@ -30,6 +30,9 @@ import "reflect-metadata";
 import Koa from "koa";
 import { Nest } from "./libs/nest";
 import { AppModule } from "./app.module";
+import { UserModule } from "./user.module";
+import { MenuModule } from "./menu.module";
+import { LoggerModule } from "./logger.module";
 
 if (process.argv[2] === "serve") {
   const app = new Koa();
@@ -46,7 +49,7 @@ if (process.argv[2] === "serve") {
 
   const nestApp = Nest.create(app);
 
-  nestApp.execute([AppModule]);
+  nestApp.execute([AppModule, UserModule, MenuModule, LoggerModule]);
 
   app.listen(PORT, () => {
     console.log(`[koa] serving at http://localhost:${PORT}`);

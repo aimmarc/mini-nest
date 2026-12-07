@@ -62,6 +62,21 @@ export interface ModuleMetadataType {
   providers?: Providers;
   exports?: Providers;
   repositories?: Array<Constructor<any>>;
+  global?: boolean;
+}
+
+/** imports 链上的 exports 条目：导出的是什么 + 由哪个模块导出（owner 信息的载体） */
+export interface ExportedEntry {
+  provider: Constructor<any>;
+  source: Constructor<any>;
+}
+
+/** 模块可见性名册：对单个模块静态不变，resolveDependencies 每次调用收集一份 */
+export interface ModuleRosters {
+  /** 本模块自身的 providers 名册 */
+  ownProviders: Constructor<any>[];
+  /** imports 链上各模块递归展开后的 exports 配对（全部为 provider 条目，无模块条目） */
+  exportedEntries: ExportedEntry[];
 }
 
 // ── 元数据 key（集中管理，避免各文件魔法字符串） ────────────
@@ -75,7 +90,10 @@ export const METADATA_KEYS = {
   global: "__injectable_global__",
   controllers: "controllers",
   providers: "providers",
+  imports: "imports",
+  exports: "exports",
   repositories: "repositories",
+  module: "module",
   /** tsc emitDecoratorMetadata 自动写入的构造器参数类型 */
   paramtypes: "design:paramtypes",
 } as const;

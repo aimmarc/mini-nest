@@ -8,9 +8,12 @@
 import AppController from "./app.controller";
 import { Module } from "./libs/nest";
 import { AppService } from "./app.service";
+import { UserModule } from "./user.module";
+import { LoggerModule } from "./logger.module";
 
 @Module({
   controllers: [AppController],
   providers: [AppService],
+  imports: [UserModule, LoggerModule]
 })
 export class AppModule {}

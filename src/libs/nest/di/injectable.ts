@@ -9,9 +9,3 @@ export function Injectable(): ClassDecorator {
     Reflect.defineMetadata(METADATA_KEYS.injectable, true, target);
   };
 }
-
-export function Global(): ClassDecorator {
-  return (target) => {
-    Reflect.defineMetadata(METADATA_KEYS.global, true, target);
-  };
-}
