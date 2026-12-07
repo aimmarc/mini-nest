@@ -1,0 +1,12 @@
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a06e4a59204aae89951eb3b8b2b6c296a4fec8a1",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
