@@ -75,14 +75,6 @@ src/
 
 装饰器只声明、不执行；真正的逻辑全部在 `executor.ts` 的消费端——这正是 Nest「装饰器声明、框架组装」的原理。
 
-## 踩坑实录（都是实际撞到的）
-
-1. **`emitDecoratorMetadata` 只有 tsc 支持**——esbuild/tsx 转译时不生成 `design:paramtypes`，DI 直接失效。
-2. **`design:paramtypes` 只对带装饰器的成员生成**——没有装饰器的方法读出来是 `undefined`。
-3. **interface / any / 联合类型编译为 `Object`**——DI 会静默注入空 `{}`（且全应用共享同一个 Object 单例！），必须显式拦截报错。
-4. **循环 import 会在加载期写坏元数据**——`exports.X = void 0` 的半成品导出 + 元数据在装饰期立即求值，导致 `paramtypes` 冻结进 `undefined`。运行时检测器根本看不到环（证据已被销毁），所以 undefined 槽位必须抛错而不是直通。解法：断开 import 环（依赖倒置）或 forwardRef 式惰性引用。
-5. **装饰器替换方法时不要 bind 死接收者**——装饰器执行时实例还不存在，`this` 的决定权要留给调用时刻。
-
 ## 与 NestJS 的差距（迭代路线）
 
 当前是「原理层」实现，与生产级框架的差距按优先级：
@@ -92,20 +84,6 @@ src/
 - [ ] **v4 作用域**：请求级实例、`@Optional()` 显式可选依赖
 - [ ] **v5 模块图**：imports / exports 封装边界（当前所有模块拍平）
 - [ ] 生命周期钩子、guards / interceptors 管道
-
-## 学习路径（src/examples/）
-
-| 文件 | 内容 |
-|------|------|
-| `01-class-decorator.ts` | 类装饰器：`@sealed` 与带参工厂 `@component()` |
-| `02-method-decorator.ts` | 方法装饰器：`@log`（耗时/入参/出参）、`@catch` 错误兜底 |
-| `03-property-decorator.ts` | 属性装饰器：默认值注入（标记 + 类装饰器接力） |
-| `04-parameter-decorator.ts` | 参数装饰器：`@required` + 方法装饰器联动校验 |
-| `05-metadata.ts` | `reflect-metadata`：自定义元数据与 `design:type` |
-| `06-simple-di.ts` | 30 行迷你 DI 容器（`design:paramtypes` 自动注入） |
-| `07-native-router.ts` | 原生路由基线：Router + 五个 HTTP 方法 + `:param` 逐段匹配 |
-
-约定：每个示例自包含可单独运行；代码注释解释「为什么」；新结论记入 `docs/learning-notes.md`。
 
 ## License
 
