@@ -15,9 +15,17 @@ export const Module = (metadata: ModuleMetadataType = {}): ClassDecorator => {
         const key = property === "repositories" ? "controllers" : property;
         Reflect.defineMetadata(key, value, target);
         Reflect.defineMetadata(METADATA_KEYS.module, true, target);
-        if (metadata.global)
-          Reflect.defineMetadata(METADATA_KEYS.global, true, target);
       }
     }
+  };
+};
+
+/**
+ * 全局模块
+ * @returns
+ */
+export const Global = (): ClassDecorator => {
+  return (target) => {
+    Reflect.defineMetadata(METADATA_KEYS.global, true, target);
   };
 };

@@ -3,10 +3,11 @@
  * 仅作为依赖链的额外测试类存在。
  */
 import { Injectable } from "./libs/nest";
+import { LoggerService } from "./logger.service";
 
 @Injectable()
 export class MenuService {
-  constructor() {}
+  constructor(readonly loggerService: LoggerService) {}
 
   menu() {}
 }

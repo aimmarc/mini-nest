@@ -85,6 +85,7 @@ export class Nest {
   modules: Constructor<any>[] = [];
   /** 模块级实例登记表：key 为模块类，value 为该模块的单例缓存 */
   private moduleContainers = new Map<Constructor<any>, ModuleContainer>();
+  private globalEntries: ExportedEntry[] = [];
 
   constructor(app: Koa) {
     this.app = app;
@@ -96,6 +97,7 @@ export class Nest {
   execute(modules: Constructor<any>[] = []) {
     this.modules = modules;
     this.registerModuleContainers(modules);
+    console.log("this.moduleContainers::::", this.moduleContainers);
     const routes = modules
       .map((module) =>
         this.registerRoutes(
@@ -177,13 +179,23 @@ export class Nest {
       | (Constructor<any> | undefined)[]
       | undefined;
     const rosters = this.collectRosters(module);
-    const isGlobal = Reflect.getMetadata(METADATA_KEYS.global, module);
-    let globalProviders: ExportedEntry[] = [];
-    if (isGlobal) globalProviders = expandExports(module);
-    console.log("globalProviders", globalProviders);
     return (
       paramTypes?.map((provider) => {
         assertParamType(target, provider);
+        const globalEntrie = this.globalEntries.find(
+          (entry) => entry.isGlobal && entry.provider === provider,
+        );
+        if (globalEntrie) {
+          console.log("globalEntrie", globalEntrie);
+          console.log("globalEntries::::", provider, target);
+          return this.resolveProvider(
+            provider,
+            globalEntrie.source,
+            rosters,
+            chain,
+            target,
+          );
+        }
         return this.resolveProvider(provider, module, rosters, chain, target);
       }) || []
     );
@@ -208,6 +220,7 @@ export class Nest {
       module,
       rosters,
     );
+
     this.assertVisible(provider, module, rosters);
 
     const cachedInstance = container?.get(provider);
@@ -261,7 +274,10 @@ export class Nest {
     const exported = rosters.exportedEntries.some(
       (e) => e.provider === provider,
     );
-    if (!rosters.ownProviders.includes(provider) && !exported) {
+    console.log("this.globalEntries", this.globalEntries);
+    const isGlobal = this.globalEntries.some((e) => e.provider === provider);
+
+    if (!rosters.ownProviders.includes(provider) && !exported && !isGlobal) {
       throw new Error(`${module.name} 的 providers 必须包含 ${provider.name}`);
     }
   }
@@ -274,6 +290,13 @@ export class Nest {
     const ownProviders = readList(module, METADATA_KEYS.providers);
     const exportedEntries = readList(module, METADATA_KEYS.imports).flatMap(
       (source) => expandExports(source),
+    );
+    this.globalEntries = this.globalEntries.concat(
+      exportedEntries?.filter((exp) => {
+        const isGlobal = Reflect.getMetadata(METADATA_KEYS.global, exp.source);
+        exp.isGlobal = isGlobal;
+        return isGlobal;
+      }),
     );
     return { ownProviders, exportedEntries };
   }

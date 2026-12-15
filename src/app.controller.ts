@@ -21,6 +21,7 @@ class AppController {
     readonly loggerService: LoggerService,
   ) {
     console.log(menuService.menu, "menuService");
+    console.log(loggerService.log, 'loggerService')
   }
 
   /** 探活路由：无参数装饰器时包装层直接传 ctx */

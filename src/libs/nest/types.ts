@@ -62,13 +62,13 @@ export interface ModuleMetadataType {
   providers?: Providers;
   exports?: Providers;
   repositories?: Array<Constructor<any>>;
-  global?: boolean;
 }
 
 /** imports 链上的 exports 条目：导出的是什么 + 由哪个模块导出（owner 信息的载体） */
 export interface ExportedEntry {
   provider: Constructor<any>;
   source: Constructor<any>;
+  isGlobal?: boolean;
 }
 
 /** 模块可见性名册：对单个模块静态不变，resolveDependencies 每次调用收集一份 */

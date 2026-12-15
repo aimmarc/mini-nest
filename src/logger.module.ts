@@ -1,9 +1,11 @@
-import { Module } from "./libs/nest";
+import { Global, Module } from "./libs/nest";
 import { LoggerService } from "./logger.service";
+import { Logger2Service } from "./logger2.service";
+import { UserService } from "./user.service";
 
+@Global()
 @Module({
-  global: true,
-  providers: [LoggerService],
-  exports: [LoggerService],
+  providers: [LoggerService, Logger2Service],
+  exports: [LoggerService, Logger2Service],
 })
 export class LoggerModule {}
