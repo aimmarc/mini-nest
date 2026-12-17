@@ -1,0 +1,45 @@
+src/libs/nest/core/executor.ts
+  h_cf3d1ed8e2b93c 7-8,12,28-36,40-55,61-90,138-142,146,152-153,159-173,185-299,303-310,312-316,318-328,332,334-340,343,352-355,362-363,369-370,381-388,390,398,419-420,422-425,428-429,435-444,446-473,515,539,545-548,554-555,558-561,564
+  h_cf3d1ed8e2b93c 14,37-39,56,143-144,300-302,333,360-361,364,368,371,377,389,427,445,474,497,509,525,562-563
+src/app.module.ts
+  h_cf3d1ed8e2b93c 13-16,21-39,41
+  h_cf3d1ed8e2b93c 20,40
+src/libs/nest/ioc/module.ts
+  h_cf3d1ed8e2b93c 9-11,17,24-25
+src/app.controller.ts
+  h_cf3d1ed8e2b93c 10,21-24,26-32
+src/testAsync.ts
+  h_cf3d1ed8e2b93c 1-18
+src/config.ts
+  h_cf3d1ed8e2b93c 1-4
+src/libs/nest/types.ts
+  h_cf3d1ed8e2b93c 28-29,34-36,52-57,64-68,70-71,106-108
+  h_cf3d1ed8e2b93c 58-59,69,84
+README.md
+  h_cf3d1ed8e2b93c 3,11,34-36,40-43,54-56,61-63,76,81-117
+package.json
+  h_cf3d1ed8e2b93c 11
+src/index.ts
+  h_cf3d1ed8e2b93c 49-62
+src/libs/nest/di/injectable.ts
+  h_cf3d1ed8e2b93c 1,12-28
+src/libs/nest/http/route.ts
+  h_cf3d1ed8e2b93c 9,11
+src/libs/nest/ioc/container.ts
+  h_cf3d1ed8e2b93c 1,4,6-9,12,14-16,19-20
+src/tests/nest.test.ts
+  h_cf3d1ed8e2b93c 1-517
+src/user.module.ts
+  h_cf3d1ed8e2b93c 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b62daf30349ec817cd8b41062f551e6a970b3b19",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
