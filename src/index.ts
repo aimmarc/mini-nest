@@ -30,9 +30,6 @@ import "reflect-metadata";
 import Koa from "koa";
 import { Nest } from "./libs/nest";
 import { AppModule } from "./app.module";
-import { UserModule } from "./user.module";
-import { MenuModule } from "./menu.module";
-import { LoggerModule } from "./logger.module";
 
 if (process.argv[2] === "serve") {
   const app = new Koa();
@@ -49,9 +46,18 @@ if (process.argv[2] === "serve") {
 
   const nestApp = Nest.create(app);
 
-  nestApp.execute([AppModule, UserModule, MenuModule, LoggerModule]);
-
-  app.listen(PORT, () => {
-    console.log(`[koa] serving at http://localhost:${PORT}`);
-  });
+  // 单根模式：只传根模块，其余模块由框架沿 imports 图自动发现
+  // （MenuModule 经 UserModule re-export 可达，LoggerModule 经 AppModule.imports 可达）
+  // execute 是异步的（启动期要 await 全部 useFactory），完成后才挂路由、开监听
+  nestApp
+    .execute(AppModule)
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`[koa] serving at http://localhost:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error("[nest] 启动失败：", err);
+      process.exitCode = 1;
+    });
 }

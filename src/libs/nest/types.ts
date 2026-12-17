@@ -18,7 +18,6 @@ export interface RouteInfo {
   url: string;
   /** 处理该路由的类方法名 */
   name: string;
-  message?: string;
 }
 
 /** 实例化后的控制器 + 路由信息，供 Koa 分发 */
@@ -26,9 +25,14 @@ export interface RouteEntry {
   /** 控制器实例（any：动态调方法） */
   target: any;
   routeInfo: RouteInfo;
+  /** 拼接控制器前缀后的完整匹配路径（@Controller('/api') + @Get('/ping') → /api/ping） */
+  url: string;
 }
 
 // ── 参数装饰器 ──────────────────────────────────────────────
+
+/** 注入 token：字符串 / Symbol（将来放宽为含 Constructor，支持显式类 token） */
+export type Token = string | symbol | Constructor<any>;
 
 /** 参数装饰器取值来源 */
 export type ArgSource = "param" | "query" | "body" | "headers";
@@ -45,12 +49,26 @@ export interface ArgMeta {
   key?: string;
 }
 
+/** @Inject 参数装饰器登记的元数据（声明阶段记账，消费在 resolveDependencies 里按 index 对号入座） */
+export interface InjectMeta {
+  /** @Inject 指定的注册 token */
+  token: Token;
+  /** 构造器参数位 */
+  index: number;
+}
+
 // ── 模块 ────────────────────────────────────────────────────
 
 /** 用 token 注册的非类提供者 */
 export type ProviderDefinition =
-  | { provide: string; useFactory: () => unknown }
-  | { provide: string; useValue: unknown };
+  | {
+      provide: Token;
+      /** factory 依赖的 token 列表：第 i 个 token 对应 useFactory 第 i 个参数 */
+      inject?: Token[];
+      useFactory: (...args: any) => unknown;
+    }
+  | { provide: Token; useValue: unknown }
+  | { provide: Token; /** token 的实现类：启动期实例化并按 token 缓存 */ useClass: Constructor<any> };
 
 /** 模块可登记的提供者集合 */
 export type Providers = Array<Constructor<any> | ProviderDefinition>;
@@ -61,14 +79,12 @@ export interface ModuleMetadataType {
   controllers?: Array<Constructor<any>>;
   providers?: Providers;
   exports?: Providers;
-  repositories?: Array<Constructor<any>>;
 }
 
-/** imports 链上的 exports 条目：导出的是什么 + 由哪个模块导出（owner 信息的载体） */
+/** exports 条目：导出的是什么 + 由哪个模块导出（owner 信息的载体） */
 export interface ExportedEntry {
   provider: Constructor<any>;
   source: Constructor<any>;
-  isGlobal?: boolean;
 }
 
 /** 模块可见性名册：对单个模块静态不变，resolveDependencies 每次调用收集一份 */
@@ -87,12 +103,13 @@ export const METADATA_KEYS = {
   /** 参数装饰器登记表（Param/Query/Body/Headers 共用） */
   args: "__nest_args_key__",
   injectable: "__injectable__",
-  global: "__injectable_global__",
+  inject: "__inject__",
+  /** @Global 模块标记 */
+  global: "__nest_module_global__",
   controllers: "controllers",
   providers: "providers",
   imports: "imports",
   exports: "exports",
-  repositories: "repositories",
   module: "module",
   /** tsc emitDecoratorMetadata 自动写入的构造器参数类型 */
   paramtypes: "design:paramtypes",

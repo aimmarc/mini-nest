@@ -10,10 +10,34 @@ import { Module } from "./libs/nest";
 import { AppService } from "./app.service";
 import { UserModule } from "./user.module";
 import { LoggerModule } from "./logger.module";
+import config from "./config";
+import { RedisCacheRepo, RedisInitFake } from "./testAsync";
+import { UserService } from "./user.service";
+import { MenuService } from "./menu.service";
 
 @Module({
   controllers: [AppController],
-  providers: [AppService],
-  imports: [UserModule, LoggerModule]
+  providers: [
+    AppService,
+    {
+      provide: "test_value",
+      useValue: "123",
+    },
+    {
+      provide: "APP_CONFIG",
+      useValue: config,
+    },
+    {
+      provide: "REDIS_OPTION",
+      useValue: { host: "127.0.0.1", port: 6379 },
+    },
+    {
+      provide: "REDIS_CLIENT",
+      inject: ["REDIS_OPTION"],
+      useFactory: async (option: any) => await RedisInitFake(option),
+    },
+    { provide: "CACHE_REPO", useClass: RedisCacheRepo },
+  ],
+  imports: [UserModule, LoggerModule],
 })
 export class AppModule {}

@@ -7,7 +7,7 @@
  *   POST /app/postTest      @Body 取单字段
  */
 import { AppService } from "./app.service";
-import { Body, Controller, Get, Param, Post, Query } from "./libs/nest";
+import { Body, Controller, Get, Inject, Param, Post, Query } from "./libs/nest";
 import { LoggerService } from "./logger.service";
 import { MenuService } from "./menu.service";
 
@@ -16,12 +16,20 @@ class AppController {
   constructor(
     /** 构造器注入：依赖由 resolveDependencies 按 design:paramtypes 自动解析 */
     readonly appService: AppService,
-    // readonly userService: UserService,
     readonly menuService: MenuService,
     readonly loggerService: LoggerService,
+    @Inject("test_value") test_value: string,
+    @Inject("APP_CONFIG") appConfig: Record<string, any>,
+    @Inject("REDIS_CLIENT") redisClient: any,
+    @Inject("CACHE_REPO") cacheRepo: any,
   ) {
-    console.log(menuService.menu, "menuService");
-    console.log(loggerService.log, 'loggerService')
+    console.log(
+      test_value,
+      appConfig,
+      redisClient,
+      cacheRepo.data,
+      "AppController inject",
+    );
   }
 
   /** 探活路由：无参数装饰器时包装层直接传 ctx */

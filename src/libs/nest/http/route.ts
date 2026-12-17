@@ -6,9 +6,9 @@ import { ArgMeta, HttpMethod, METADATA_KEYS, RouteInfo } from "../types";
  * 同时包装原方法：请求时按参数装饰器的元数据从 ctx 拼装实参
  */
 function createRouteDecorator(type: HttpMethod) {
-  return (url: string, message?: string): MethodDecorator => {
+  return (url: string): MethodDecorator => {
     return function (target, name, descriptor) {
-      collectRoute(target, { type, url, name: String(name), message });
+      collectRoute(target, { type, url, name: String(name) });
       // TypedPropertyDescriptor 精确到原方法签名，包装后的签名不同，
       // 因此放宽为 any 以完成对 descriptor.value 的替换
       const desc = descriptor as TypedPropertyDescriptor<any>;

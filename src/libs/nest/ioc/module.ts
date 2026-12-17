@@ -6,23 +6,23 @@ import { METADATA_KEYS, ModuleMetadataType } from "../types";
  */
 export const Module = (metadata: ModuleMetadataType = {}): ClassDecorator => {
   return (target) => {
+    // 模块标记无条件打：空模块（如纯转发聚合）也是合法的 imports 成员，
+    // 若放在有值字段的条件里，@Module({}) 会丢失身份被启动校验误杀
+    Reflect.defineMetadata(METADATA_KEYS.module, true, target);
     for (const property of Object.keys(metadata) as Array<
       keyof ModuleMetadataType
     >) {
       const value = metadata[property];
       if (value) {
-        // repositories 视作 controllers 的别名，统一登记
-        const key = property === "repositories" ? "controllers" : property;
-        Reflect.defineMetadata(key, value, target);
-        Reflect.defineMetadata(METADATA_KEYS.module, true, target);
+        Reflect.defineMetadata(property, value, target);
       }
     }
   };
 };
 
 /**
- * 全局模块
- * @returns
+ * 全局模块：标记后其 exports 对全图所有模块可见（豁免消费方的 imports 声明），
+ * 但模块本身仍须挂在 imports 图上（否则启动扫描发现不了它，标记不生效）。
  */
 export const Global = (): ClassDecorator => {
   return (target) => {

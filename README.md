@@ -1,8 +1,6 @@
 # mini-nest
 
-从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用约 500 行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、路由装饰器、循环依赖检测。
-
-> 本项目前身是 `ts-decorator-lab`（装饰器学习实验室），`src/examples/` 的七个示例完整保留了 decorator 学习路径；框架本体在 `src/libs/nest/`，是对 NestJS 实现原理的反向推导与验证。
+从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用约 500 行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、路由装饰器、循环依赖检测。
 
 ## 快速开始
 
@@ -10,7 +8,7 @@
 npm install
 
 npm run serve      # 启动 Koa 服务（默认 3000，PORT=3001 可换端口）
-npm start          # 编译并运行全部装饰器示例（跑完即退出）
+npm test           # 编译并运行全部测试（node:test）
 node dist/examples/06-simple-di.js   # 单独运行某个示例
 ```
 
@@ -33,11 +31,16 @@ curl -X POST http://localhost:3000/app/postTest \
 | `@Get/@Post/@Put/@Delete/@Patch` | 方法 | 登记路由（数组追加，多方法互不覆盖），并包装方法以解析参数 |
 | `@Param/@Query/@Body/@Headers` | 参数 | 声明式取值：从 `ctx.params / query / request.body / headers` 按参数位置注入 |
 | `@Injectable()` | 类 | 标记可注入（收集由 `design:paramtypes` 反射完成） |
-| `@Module({...})` | 类 | IoC 登记边界：controllers + providers |
+| `@Inject('TOKEN')` | 参数 | 按自定义 token 注入（string / symbol），优先于构造器类型反射 |
+| `@Module({...})` | 类 | IoC 登记边界：controllers + providers + imports + exports |
+| `@Global()` | 类 | 全局模块：豁免消费方 imports，向所有模块开放 exports |
 
 运行时能力：
 
-- **单例 DI 容器**：以类为 key 缓存实例，先查缓存再构造，嵌套依赖递归解析
+- **模块化 IoC 容器**：每个模块独立容器，`imports / exports` 封装边界，跨模块依赖按 `{provider, source}` 名册定位归属方，单例全局唯一
+- **单根启动**：`execute(AppModule)` 沿 imports 递归登记整个模块图（防环 + 非法条目 fail-fast）
+- **启动两阶段**：先做模块完整性校验（exported ⊆ providers、转发模块 ∈ imports），再预计算各模块依赖名册
+- **token 注入**：`@Inject` + `useValue` 常量提供者，token 缺失启动即报错
 - **循环依赖检测**：`chain` 集合贯穿递归，报错带完整链条（`A → B → A`）
 - **健壮的失败诊断**：
   - 参数类型是 `Object`（interface / any / 联合类型编译产物）→ 明确报错
@@ -48,16 +51,16 @@ curl -X POST http://localhost:3000/app/postTest \
 ```
 src/
 ├── libs/nest/               # 框架本体
-│   ├── core/executor.ts     #   Nest 类：读模块 → 实例化控制器 → 依赖注入 → 挂载 Koa
-│   ├── ioc/                 #   container.ts（IoC 容器）、module.ts（登记边界）
-│   ├── di/injectable.ts     #   @Injectable 注入标记
+│   ├── core/executor.ts     #   Nest 类：模块图登记 → 名册预计算 → 依赖注入 → 挂载 Koa
+│   ├── ioc/                 #   container.ts（模块容器）、module.ts（登记边界 + @Global）
+│   ├── di/injectable.ts     #   @Injectable / @Inject
 │   ├── http/                #   controller.ts、route.ts、param.ts（Web 层装饰器）
 │   ├── types.ts             #   公共类型 + 元数据 key（METADATA_KEYS）
 │   └── index.ts             #   barrel 出口
-├── app.controller.ts        # 演示控制器（health / Param+Query / Body）
 ├── app.module.ts            # 根模块
-├── app.service.ts 等        # 演示服务（含循环依赖实验样本）
-└── examples/                # 装饰器学习路径（01 → 07）
+├── user.module.ts 等        # 演示模块（含模块隔离 / 全局依赖样本）
+├── tests/                   # node:test 用例（模块隔离 / global / token / 路由）
+└── examples/                # 装饰器示例（01 → 07）
 ```
 
 ## 核心机制：两阶段模式
@@ -70,20 +73,48 @@ src/
 @Controller      写路径前缀        executor 读模块元数据 → 实例化控制器
 @Get('/health')  路由追加进数组    mountRoutes 按 method + path 匹配分发
 @Param('id')     参数登记进数组    包装方法按 index 对号入座拼实参
-@Module          登记成员清单      resolveDependencies 沿 paramtypes 递归注入
+@Module          登记成员清单      resolveDependencies 沿名册递归注入
 ```
 
 装饰器只声明、不执行；真正的逻辑全部在 `executor.ts` 的消费端——这正是 Nest「装饰器声明、框架组装」的原理。
 
-## 与 NestJS 的差距（迭代路线）
+## 功能清单
 
-当前是「原理层」实现，与生产级框架的差距按优先级：
+### ✅ 已实现
 
-- [ ] **v2 token 解析**：`@Inject('TOKEN')` + `useValue` / `useFactory`（解锁接口抽象）
-- [ ] **v3 循环依赖解析**：`forwardRef` 占位实例 + 延迟解引用（当前只做检测）
-- [ ] **v4 作用域**：请求级实例、`@Optional()` 显式可选依赖
-- [ ] **v5 模块图**：imports / exports 封装边界（当前所有模块拍平）
-- [ ] 生命周期钩子、guards / interceptors 管道
+- IoC 容器：类级单例、嵌套依赖递归解析、循环依赖检测
+- 模块系统：imports / exports 边界隔离、re-export 递归展开（防环）、owner 归属定位
+- 全局模块：`@Global()` 全量开放、声明方持有容器、顺序无关
+- 单根启动：`execute(AppModule)` 递归登记模块图 + 完整性铁律校验
+- token 注入：`@Inject(token)` + `useValue`（string / symbol，缺失即 fail-fast）
+- 路由：方法级装饰器、参数级取值、路径前缀、异步 handler、统一 500 兜底
+- 测试：node:test 覆盖模块隔离、global 单例、防环、token、路由全链路
+
+### ⬜ 规划中
+
+**框架层**
+
+- [ ] token 体系完整化：`useClass` / `useFactory` / `useExisting` / multi providers
+- [ ] 跨模块 token 转发：useValue 等非类提供者支持经 exports / 全局模块开放
+- [ ] 循环依赖解析：`forwardRef` 占位实例 + 延迟解引用（当前只做检测）
+- [ ] 作用域：请求级实例（request scope）、`@Optional()` 可选依赖
+- [ ] 生命周期钩子：`onModuleInit` / `onApplicationBootstrap` 等
+- [ ] AOP 体系：guards / interceptors / pipes / exception filters
+- [ ] 中间件管道、静态资源、响应序列化约定
+- [ ] 配置模块：ConfigModule + 环境变量加载与校验
+- [ ] 按职责拆分 executor（runtime / scanner / resolver）
+
+**服务端生态**
+
+- [ ] 数据库接入：ORM 集成（TypeORM / Prisma 选型）、连接池管理、Repository 模式、事务
+- [ ] 数据建模：migration 迁移管理、实体关系（一对一 / 一对多 / 多对多）
+- [ ] 缓存层：Redis 集成、缓存装饰器（@Cacheable）、缓存失效策略、分布式锁
+- [ ] 会话与认证：session / JWT 双方案、 RBAC 权限模型、接口鉴权守卫
+- [ ] 限流与安全：接口限流、防重放、输入校验管道（DTO + class-validator 模式）
+- [ ] 日志体系：结构化日志、请求链路 traceId、日志分级与落盘
+- [ ] 可观测性：健康检查探针、metrics 指标暴露、慢查询监控
+- [ ] 异步任务：定时任务调度、消息队列对接、任务重试与死信处理
+- [ ] 部署工程化：多环境配置、Docker 化、优雅停机、进程守护
 
 ## License
 

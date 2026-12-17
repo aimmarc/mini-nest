@@ -1,42 +1,23 @@
-import { Constructor } from "../types";
+import { Constructor, Token } from "../types";
 
 /**
- * 控制器登记表：类 → 类（WeakMap 让模块卸载时实例可被回收）。
- * 由 @Controller 写入，目前仅作登记，暂无消费方。
- */
-export const ControllerContainer = new WeakMap<Function, Function>();
-
-/**
- * IoC 容器：提供者实例缓存（单例登记表）。
+ * 模块级 IoC 容器：单例登记表。
  *
- * key 是类（构造函数），value 是该类的唯一实例 ——
- * resolveDependencies 先查这里再实例化，保证同一类全应用只 new 一次。
+ * 两类 key 共存：
+ * - 类（Constructor）：resolveDependencies 先查这里再实例化，保证同一类全应用只 new 一次
+ * - token（string / symbol）：启动期 prepareFactories 预解析的 useFactory 结果
+ *   （消费期只查不算，构造器拿到的永远是解析完的值）
  */
-export class Container {
-  /** key 为类，value 为已实例化的单例 */
-  private providers = new Map<Constructor<any>, any>();
-
-  /** 登记一个提供者实例（仅在首次实例化后调用） */
-  append(key: Constructor<any>, instance: any) {
-    this.providers.set(key, instance);
-  }
-
-  /** 按类查询已缓存的实例，未登记返回 undefined */
-  get(key: Constructor<any>): any {
-    return this.providers.get(key);
-  }
-}
-
 export class ModuleContainer {
-  private providers = new Map<Constructor<any>, any>();
+  private providers = new Map<Constructor<any> | Token, any>();
 
-  /** 登记一个提供者实例（仅在首次实例化后调用） */
-  append(key: Constructor<any>, instance: any) {
-    this.providers.set(key, instance);
+  /** 登记一个提供者实例 / token 解析结果（仅启动期或首次实例化后调用） */
+  append(key: Constructor<any> | Token, value: any) {
+    this.providers.set(key, value);
   }
 
-  /** 按类查询已缓存的实例，未登记返回 undefined */
-  get(key: Constructor<any>): any {
+  /** 按类或 token 查询已缓存的值，未登记返回 undefined */
+  get(key: Constructor<any> | Token): any {
     return this.providers.get(key);
   }
 }
