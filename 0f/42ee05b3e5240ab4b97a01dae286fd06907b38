@@ -1,0 +1,14 @@
+README.md
+  h_cf3d1ed8e2b93c 34,43,95-97,105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0f42ee05b3e5240ab4b97a01dae286fd06907b38",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
