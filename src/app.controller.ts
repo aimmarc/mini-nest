@@ -9,6 +9,7 @@
 import { AppService } from "./app.service";
 import { Body, Controller, Get, Inject, Param, Post, Query } from "./libs/nest";
 import { TestClassToken } from "./modules/cache/redis.providers";
+import { ConfigToken } from "./modules/logger/logger.module";
 import { LoggerService } from "./modules/logger/logger.service";
 import { MenuService } from "./modules/menu/menu.service";
 
@@ -26,6 +27,7 @@ class AppController {
     @Inject("APP_LOG") appLog: any,
     @Inject("LOG_LEVEL") logLevel: string,
     @Inject(TestClassToken) testClassToken: string,
+    @Inject(ConfigToken) configToken: string,
   ) {
     console.log(
       test_value,
@@ -35,6 +37,7 @@ class AppController {
       appLog,
       logLevel,
       testClassToken,
+      configToken,
       "AppController inject",
     );
   }

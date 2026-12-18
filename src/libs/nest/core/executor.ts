@@ -92,7 +92,13 @@ function assertModuleIntegrity(module: Constructor<any>): void {
               `re-export 的模块必须先被 import`,
           );
         }
-      } else if (!providers.includes(cls)) {
+      // 类条目三种资格：直接登记为 provider / 只作为某定义条目的 token（类作 token）
+      // / 模块 re-export。findDefinition 按 provide === cls 查定义条目，
+      // 复用 token 查找链的同一份谓词，避免比较方向写反
+      } else if (
+        !providers.includes(cls) &&
+        !findDefinition(module, cls)
+      ) {
         throw new Error(
           `${module.name} 导出了 ${cls.name}，但它不在自身 providers 中 —— ` +
             `exported provider 必须先登记为 provider`,
@@ -103,11 +109,7 @@ function assertModuleIntegrity(module: Constructor<any>): void {
     // token 形态：裸 token 或定义对象引用 —— 统一取名字查户口
     const token =
       typeof entry === "object" && "provide" in entry ? entry.provide : entry;
-    if (
-      !providers.some(
-        (p) => typeof p === "object" && p.provide === token,
-      )
-    ) {
+    if (!providers.some((p) => typeof p === "object" && p.provide === token)) {
       throw new Error(
         `${module.name} 导出了 token "${String(token)}"，但它不在自身 providers 中 —— ` +
           `exported provider 必须先登记为 provider`,
@@ -139,9 +141,7 @@ function expandExports(
       }
       // token 形态：裸 token 或定义对象引用，统一取名字
       const token =
-        typeof entry === "object" && "provide" in entry
-          ? entry.provide
-          : entry;
+        typeof entry === "object" && "provide" in entry ? entry.provide : entry;
       return [{ provider: token, source }];
     },
   );
@@ -363,7 +363,10 @@ export class Nest {
     // useExisting：别名转发 —— 转投目标 token，与目标共享同一份值
     if ("useExisting" in definition) {
       const target = definition.useExisting;
-      if (typeof target !== "function") {
+      // 类作 token 后「函数」不再能判别类 provider：目标可能是定义条目的
+      // provide（token 语义）也可能是登记的类 provider。判别依据改为
+      // 「owner 可见范围内是否存在以它为 token 的定义条目」
+      if (typeof target !== "function" || this.definitionVisible(target, owner)) {
         // token 目标：递归 token 解析（别名 → 别名 → … → 终值；成环由共享 chain 报）
         return this.resolveFactory(target, owner, chain);
       }
@@ -444,6 +447,22 @@ export class Nest {
         exportedEntries: [...entryMap.values()],
       });
     }
+  }
+
+  /**
+   * 目标 token 在 module 可见范围内是否存在定义条目（自有 providers 或
+   * imports 链 exports 回源后的定义）。用于区分「类作 token」与「登记的
+   * 类 provider」——后者只出现在 ownProviders / 类形态名册里，无定义条目。
+   */
+  private definitionVisible(
+    token: Token,
+    module: Constructor<any>,
+  ): boolean {
+    if (findDefinition(module, token)) return true;
+    const hit = this.collectRosters(module).exportedEntries.find(
+      (e) => e.provider === token,
+    );
+    return hit !== undefined && findDefinition(hit.source, token) !== undefined;
   }
 
   /** 按模块类取实例登记表；未登记即框架不变量被破坏，fail-fast */
@@ -542,6 +561,16 @@ export class Nest {
           return this.resolveToken(explicitToken, target, module);
         }
         assertParamType(target, provider);
+        // 类作 token：paramtype 类若不是登记的类 provider（也未出现在名册），
+        // 但本模块 providers 里有以它为 token 的定义条目，则转投 token 解析链
+        // ——真实 Nest 语义：paramtype 即 token。已导出的定义 token 走下方
+        // 类路径（名册命中 → 定位到声明方容器）同样可达，无需特判
+        if (
+          !rosters.ownProviders.includes(provider) &&
+          findDefinition(module, provider)
+        ) {
+          return this.resolveToken(provider, target, module);
+        }
         // global 与普通导出走同一条路：名册里已含 global 条目（owner 记声明方），
         // locateOwner 命中后自动切换缓存与递归上下文，无需特判
         return this.resolveProvider(provider, module, rosters, chain, target);

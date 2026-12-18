@@ -697,3 +697,132 @@ test("铁律①扩展：导出未登记的 token，启动即报", async () => {
     /BadModule 导出了 token "GHOST"，但它不在自身 providers 中/,
   );
 });
+
+// ── 类作 token（类只当键用，本身不被实例化）─────────────────────────────────
+
+test("类作 token：类形态导出 + 跨模块 @Inject 可注入", async () => {
+  class ConfigToken {}
+
+  @Module({
+    providers: [{ provide: ConfigToken, useValue: "v" }],
+    exports: [ConfigToken], // 类形态导出：走铁律① 的类条目分支
+  })
+  class ProviderModule {}
+
+  @Injectable()
+  class Consumer {
+    constructor(@Inject(ConfigToken) readonly v: string) {}
+  }
+
+  @Module({ imports: [ProviderModule], providers: [Consumer] })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+
+  const [v] = nest.resolveDependencies(Consumer, Root);
+  assert.equal(v, "v");
+});
+
+test("类作 token：定义四形态的 provide 均可为类，@Inject 全链路可注入", async () => {
+  class VToken {}
+  class FToken {}
+  class CToken {}
+  class Impl {}
+  class EToken {}
+  class Origin {}
+  class Target {}
+
+  @Module({
+    providers: [
+      { provide: VToken, useValue: "val" },
+      { provide: FToken, useFactory: () => "factory" },
+      { provide: CToken, useClass: Impl },
+      { provide: Origin, useValue: "origin" },
+      { provide: EToken, useExisting: Origin },
+    ],
+    exports: [VToken, FToken, CToken, EToken],
+  })
+  class ProviderModule {}
+
+  @Injectable()
+  class Consumer {
+    constructor(
+      @Inject(VToken) readonly v: any,
+      @Inject(FToken) readonly f: any,
+      @Inject(CToken) readonly c: any,
+      @Inject(EToken) readonly e: any,
+    ) {}
+  }
+
+  @Module({ imports: [ProviderModule], providers: [Consumer] })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+
+  const [v, f, c, e] = nest.resolveDependencies(Consumer, Root);
+  assert.equal(v, "val");
+  assert.equal(f, "factory");
+  assert.ok(c instanceof Impl); // useClass：值是实现类实例
+  assert.equal(e, "origin"); // useExisting：与目标共享同一份值
+});
+
+test("类作 token：paramtype 即 token（无 @Inject）同模块直查", async () => {
+  class ConfigToken {}
+
+  @Injectable()
+  class Consumer {
+    constructor(readonly cfg: ConfigToken) {} // 参数类型即 token，无 @Inject
+  }
+
+  @Module({
+    providers: [Consumer, { provide: ConfigToken, useValue: "typed" }],
+  })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+
+  const [cfg] = nest.resolveDependencies(Consumer, Root);
+  assert.equal(cfg, "typed");
+});
+
+test("类作 token：useExisting 指向类 token（定义条目 provide）共享同一份值", async () => {
+  class Origin {}
+  class Alias {}
+
+  @Module({
+    providers: [
+      { provide: Origin, useValue: "origin-value" },
+      { provide: Alias, useExisting: Origin }, // 目标是类形态的 token
+    ],
+  })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+
+  const container = (nest as any).moduleContainers.get(Root);
+  assert.equal(container.get(Alias), "origin-value");
+  assert.strictEqual(container.get(Alias), container.get(Origin));
+});
+
+test("铁律①回归：导出未登记的类（类形态），启动即报", async () => {
+  class Ghost {}
+  @Module({ providers: [], exports: [Ghost] })
+  class BadModule {}
+
+  @Module({ imports: [BadModule] })
+  class Root {}
+
+  const app = new Koa();
+  await assert.rejects(
+    () => Nest.create(app).execute(Root),
+    /BadModule 导出了 Ghost，但它不在自身 providers 中/,
+  );
+});
