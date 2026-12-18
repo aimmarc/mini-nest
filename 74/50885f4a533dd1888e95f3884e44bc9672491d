@@ -1,0 +1,46 @@
+src/app.module.ts
+  h_cf3d1ed8e2b93c 11-12,14-15,38-42
+src/libs/nest/types.ts
+  h_cf3d1ed8e2b93c 74-79,84
+  h_cf3d1ed8e2b93c 71-73,80,82-83,85,88-94,100,103,105
+src/modules/logger/logger.module.ts
+  h_cf3d1ed8e2b93c 1-15
+src/modules/cache/redis.providers.ts
+  h_cf3d1ed8e2b93c 1-20
+src/app.controller.ts
+  h_cf3d1ed8e2b93c 11-13,26-28,35-37
+src/libs/nest/core/executor.ts
+  h_cf3d1ed8e2b93c 84-89,91-92,133-142,229,232-233,238,240,244,277-280,282,284,311,315,318,322-327,329-334,343-344,347,351,354,357-361,365-368,565,568-570,585-587,592,604-605,613-621
+  h_cf3d1ed8e2b93c 5,22,24-28,44-45,53,57-64,74-75,79,81-83,90,93-95,97-98,101-110,112,122-124,143-147,222-223,225,234-237,239,242-243,245-246,249,258-276,281,283,285,287,289-291,300-309,335-342,362-364,369-383,428-429,567,577-578,581-582,588-590,598-600,622-633,647
+README.md
+  h_cf3d1ed8e2b93c 60-66
+src/app.service.ts
+  h_cf3d1ed8e2b93c 7
+src/libs/nest/ioc/container.ts
+  h_cf3d1ed8e2b93c 23-27
+src/modules/logger/logger.service.ts
+  h_cf3d1ed8e2b93c 1
+src/modules/logger/logger2.service.ts
+  h_cf3d1ed8e2b93c 1
+src/modules/menu/menu.module.ts
+  h_cf3d1ed8e2b93c 1
+src/modules/menu/menu.service.ts
+  h_cf3d1ed8e2b93c 5-6
+src/modules/user/user.module.ts
+  h_cf3d1ed8e2b93c 1-2
+src/modules/user/user.service.ts
+  h_cf3d1ed8e2b93c 4
+src/tests/nest.test.ts
+  h_cf3d1ed8e2b93c 301,395,473,488,518-699
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7450885f4a533dd1888e95f3884e44bc9672491d",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
