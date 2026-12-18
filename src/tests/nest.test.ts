@@ -298,7 +298,7 @@ test("useValue：token 未注册时启动解析即报（不静默注入 undefine
 
   assert.throws(
     () => nest.resolveDependencies(MissingConsumer, Root),
-    /token "MISSING" 未在 Root 的 providers 中注册/,
+    /token "MISSING" 未在 Root 的可见范围内注册/,
   );
 });
 
@@ -392,7 +392,7 @@ test("useFactory：factory 抛错时启动期即报（带模块与 token 语境�
   const app = new Koa();
   await assert.rejects(
     () => Nest.create(app).execute(Root),
-    /useFactory\("BAD"\) 启动期解析失败：连接超时/,
+    /token "BAD" 启动期解析失败：连接超时/,
   );
 });
 
@@ -470,7 +470,7 @@ test("useFactory：factory 间循环依赖，启动期报错", async () => {
   const app = new Koa();
   await assert.rejects(
     () => Nest.create(app).execute(Root),
-    /factory 循环依赖: A → B → A/,
+    /token 循环依赖: A → B → A/,
   );
 });
 
@@ -485,7 +485,7 @@ test("useFactory：inject 指向未注册 token，启动期报错", async () => 
   const app = new Koa();
   await assert.rejects(
     () => Nest.create(app).execute(Root),
-    /token "GHOST" 未在 Root 的 providers 中注册/,
+    /token "GHOST" 未在 Root 的可见范围内注册/,
   );
 });
 
@@ -514,4 +514,186 @@ test("useClass：token 指向实现类，注入的是实例化后的对象", asy
   // 单例：同一 token 再次解析返回同一实例
   const [again] = nest.resolveDependencies(Service, Root);
   assert.equal(logger, again);
+});
+
+// ── useExisting 别名转发（共享同一份值，不新建实例）────────────────────────
+
+test("useExisting：类别名与直接注入拿到同一个实例（单例不裂）", async () => {
+  @Injectable()
+  class RealLogger {
+    readonly serial = Math.random();
+  }
+  @Injectable()
+  class AliasConsumer {
+    constructor(
+      readonly direct: RealLogger,
+      @Inject("LOGGER") readonly viaAlias: RealLogger,
+    ) {}
+  }
+  @Module({
+    providers: [RealLogger, { provide: "LOGGER", useExisting: RealLogger }],
+  })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+
+  const [direct, viaAlias] = nest.resolveDependencies(AliasConsumer, Root);
+  assert.strictEqual(direct, viaAlias); // 同一实例，而非重建
+});
+
+test("useExisting：指向 useValue / useFactory 均取到终值", async () => {
+  @Injectable()
+  class Consumer {
+    constructor(
+      @Inject("CFG") readonly cfg: string,
+      @Inject("CLIENT") readonly client: string,
+    ) {}
+  }
+  @Module({
+    providers: [
+      { provide: "CFG_ORIGIN", useValue: "app-config" },
+      { provide: "CFG", useExisting: "CFG_ORIGIN" },
+      {
+        provide: "CLIENT_ORIGIN",
+        useFactory: async () => "connected",
+      },
+      { provide: "CLIENT", useExisting: "CLIENT_ORIGIN" },
+    ],
+  })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+
+  const [cfg, client] = nest.resolveDependencies(Consumer, Root);
+  assert.equal(cfg, "app-config");
+  assert.equal(client, "connected");
+});
+
+test("useExisting：别名成环启动期报错（共享 chain 跨别名检测）", async () => {
+  @Module({
+    providers: [
+      { provide: "A", useExisting: "B" },
+      { provide: "B", useExisting: "A" },
+    ],
+  })
+  class Root {}
+
+  const app = new Koa();
+  await assert.rejects(
+    () => Nest.create(app).execute(Root),
+    /token 循环依赖: A → B → A/,
+  );
+});
+
+// ── token 跨模块转发（exports 放宽为 Exportable 后）─────────────────────────
+
+test("token 跨模块转发：imports 模块导出的 token 可注入（值归属声明方）", async () => {
+  @Module({
+    providers: [{ provide: "LEVEL", useValue: "debug" }],
+    exports: ["LEVEL"],
+  })
+  class ProviderModule {}
+
+  @Injectable()
+  class Consumer {
+    constructor(@Inject("LEVEL") readonly level: string) {}
+  }
+
+  @Module({ imports: [ProviderModule] })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+
+  const [level] = nest.resolveDependencies(Consumer, Root);
+  assert.equal(level, "debug");
+});
+
+test("token 跨模块转发：@Global 模块导出的 token 免 imports 全局可注入", async () => {
+  @Global()
+  @Module({
+    providers: [{ provide: "G_TOKEN", useValue: "g" }],
+    exports: ["G_TOKEN"],
+  })
+  class GlobalProviderModule {}
+
+  @Injectable()
+  class Consumer {
+    constructor(@Inject("G_TOKEN") readonly token: string) {}
+  }
+
+  // global 豁免消费方 imports，但不豁免自身注册：G 模块必须可达（在图上）
+  @Module({ imports: [GlobalProviderModule] })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+
+  const [token] = nest.resolveDependencies(Consumer, Root);
+  assert.equal(token, "g");
+});
+
+test("token 跨模块转发：两个消费模块共享声明方容器的同一份值（factory 只执行一次）", async () => {
+  let calls = 0;
+
+  @Module({
+    providers: [
+      {
+        provide: "SHARED",
+        useFactory: () => {
+          calls++;
+          return "singleton-value";
+        },
+      },
+    ],
+    exports: ["SHARED"],
+  })
+  class ProviderModule {}
+
+  @Injectable()
+  class ConsumerA {
+    constructor(@Inject("SHARED") readonly v: string) {}
+  }
+  @Injectable()
+  class ConsumerB {
+    constructor(@Inject("SHARED") readonly v: string) {}
+  }
+
+  @Module({ imports: [ProviderModule] })
+  class ModuleA {}
+  @Module({ imports: [ProviderModule] })
+  class ModuleB {}
+
+  @Module({ imports: [ModuleA, ModuleB] })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+
+  const [a] = nest.resolveDependencies(ConsumerA, ModuleA);
+  const [b] = nest.resolveDependencies(ConsumerB, ModuleB);
+  assert.equal(a, "singleton-value");
+  assert.strictEqual(a, b); // 同一份值：单例归属声明方，不裂
+  assert.equal(calls, 1); // factory 只执行一次
+});
+
+test("铁律①扩展：导出未登记的 token，启动即报", async () => {
+  @Module({ providers: [], exports: ["GHOST"] })
+  class BadModule {}
+
+  @Module({ imports: [BadModule] })
+  class Root {}
+
+  const app = new Koa();
+  await assert.rejects(
+    () => Nest.create(app).execute(Root),
+    /BadModule 导出了 token "GHOST"，但它不在自身 providers 中/,
+  );
 });

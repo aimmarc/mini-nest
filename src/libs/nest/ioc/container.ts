@@ -20,4 +20,9 @@ export class ModuleContainer {
   get(key: Constructor<any> | Token): any {
     return this.providers.get(key);
   }
+
+  /** 是否已登记（区分「尚未物化」与「物化值恰好为 undefined」） */
+  has(key: Constructor<any> | Token): boolean {
+    return this.providers.has(key);
+  }
 }

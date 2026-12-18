@@ -8,13 +8,11 @@
 import AppController from "./app.controller";
 import { Module } from "./libs/nest";
 import { AppService } from "./app.service";
-import { UserModule } from "./user.module";
-import { LoggerModule } from "./logger.module";
+import { UserModule } from "./modules/user/user.module";
+import { LoggerModule } from "./modules/logger/logger.module";
 import config from "./config";
-import { RedisCacheRepo, RedisInitFake } from "./testAsync";
-import { UserService } from "./user.service";
-import { MenuService } from "./menu.service";
-
+import { RedisCacheRepo, RedisInitFake, TestClassToken } from "./modules/cache/redis.providers";
+import { LoggerService } from "./modules/logger/logger.service";
 @Module({
   controllers: [AppController],
   providers: [
@@ -37,6 +35,11 @@ import { MenuService } from "./menu.service";
       useFactory: async (option: any) => await RedisInitFake(option),
     },
     { provide: "CACHE_REPO", useClass: RedisCacheRepo },
+    { provide: "APP_LOG", useExisting: LoggerService },
+    {
+      provide: TestClassToken,
+      useValue: "TestClassToken",
+    },
   ],
   imports: [UserModule, LoggerModule],
 })

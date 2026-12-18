@@ -68,22 +68,41 @@ export type ProviderDefinition =
       useFactory: (...args: any) => unknown;
     }
   | { provide: Token; useValue: unknown }
-  | { provide: Token; /** token 的实现类：启动期实例化并按 token 缓存 */ useClass: Constructor<any> };
+  | {
+      provide: Token;
+      /** token 的实现类：启动期实例化并按 token 缓存 */
+      useClass: Constructor<any>;
+    }
+  | {
+      provide: Token;
+      /** 别名转发：解析时转投目标 token，与目标共享同一份值（不新建实例） */
+      useExisting: Token;
+    };
 
-/** 模块可登记的提供者集合 */
+/**
+ * 模块可登记的提供者集合（providers 用）。
+ * 裸 token 不在内：providers 是"登记"语义，裸 token 没有定义体，无物可登记。
+ */
 export type Providers = Array<Constructor<any> | ProviderDefinition>;
+
+/**
+ * 可被导出的条目（exports 用）：类 / 裸 token / 定义条目引用。
+ * 导出的是"名字"不是"定义"——定义对象只取 provide 作引用，use* 部分被忽略；
+ * 铁律①保证被导出的名字必在声明方 providers 里有户口。
+ */
+export type Exportable = Constructor<any> | Token | ProviderDefinition;
 
 /** @Module 装饰器的元数据 */
 export interface ModuleMetadataType {
   imports?: Array<Constructor<any>>;
   controllers?: Array<Constructor<any>>;
   providers?: Providers;
-  exports?: Providers;
+  exports?: Exportable[];
 }
 
-/** exports 条目：导出的是什么 + 由哪个模块导出（owner 信息的载体） */
+/** exports 条目：导出的是什么（类或 token）+ 由哪个模块导出（owner 信息的载体） */
 export interface ExportedEntry {
-  provider: Constructor<any>;
+  provider: Constructor<any> | Token;
   source: Constructor<any>;
 }
 

@@ -57,8 +57,13 @@ src/
 │   ├── http/                #   controller.ts、route.ts、param.ts（Web 层装饰器）
 │   ├── types.ts             #   公共类型 + 元数据 key（METADATA_KEYS）
 │   └── index.ts             #   barrel 出口
-├── app.module.ts            # 根模块
-├── user.module.ts 等        # 演示模块（含模块隔离 / 全局依赖样本）
+├── app.module.ts            # 根模块（useValue / useFactory / useClass 装配样本）
+├── config.ts                # 应用配置（经 APP_CONFIG token 注入）
+├── modules/                 # 演示业务模块
+│   ├── user/                #   user.module / user.service（模块隔离、re-export 样本）
+│   ├── menu/                #   menu.module / menu.service
+│   ├── logger/              #   logger.module（@Global 全局依赖样本）+ 两个 service
+│   └── cache/               #   redis.providers（useFactory / useClass token 装配样本）
 ├── tests/                   # node:test 用例（模块隔离 / global / token / 路由）
 └── examples/                # 装饰器示例（01 → 07）
 ```

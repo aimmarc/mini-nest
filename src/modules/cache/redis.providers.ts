@@ -1,4 +1,4 @@
-import { Inject, Injectable } from "./libs/nest";
+import { Inject, Injectable } from "../../libs/nest";
 
 export function RedisInitFake(option: any) {
   return new Promise((resolve, reject) => {
@@ -16,3 +16,5 @@ export class RedisCacheRepo {
 
   get(key: any) {}
 }
+
+export class TestClassToken {}

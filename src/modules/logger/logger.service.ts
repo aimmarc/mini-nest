@@ -1,4 +1,4 @@
-import { Injectable } from "./libs/nest";
+import { Injectable } from "../../libs/nest";
 import { Logger2Service } from "./logger2.service";
 
 @Injectable()

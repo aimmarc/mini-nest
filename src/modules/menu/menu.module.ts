@@ -1,4 +1,4 @@
-import { Module } from "./libs/nest";
+import { Module } from "../../libs/nest";
 import { MenuService } from "./menu.service";
 
 @Module({

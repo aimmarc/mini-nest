@@ -8,8 +8,9 @@
  */
 import { AppService } from "./app.service";
 import { Body, Controller, Get, Inject, Param, Post, Query } from "./libs/nest";
-import { LoggerService } from "./logger.service";
-import { MenuService } from "./menu.service";
+import { TestClassToken } from "./modules/cache/redis.providers";
+import { LoggerService } from "./modules/logger/logger.service";
+import { MenuService } from "./modules/menu/menu.service";
 
 @Controller
 class AppController {
@@ -22,12 +23,18 @@ class AppController {
     @Inject("APP_CONFIG") appConfig: Record<string, any>,
     @Inject("REDIS_CLIENT") redisClient: any,
     @Inject("CACHE_REPO") cacheRepo: any,
+    @Inject("APP_LOG") appLog: any,
+    @Inject("LOG_LEVEL") logLevel: string,
+    @Inject(TestClassToken) testClassToken: string,
   ) {
     console.log(
       test_value,
       appConfig,
       redisClient,
       cacheRepo.data,
+      appLog,
+      logLevel,
+      testClassToken,
       "AppController inject",
     );
   }

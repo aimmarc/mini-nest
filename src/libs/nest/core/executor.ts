@@ -2,6 +2,7 @@ import Koa from "koa";
 import bodyParser from "koa-bodyparser";
 import {
   Constructor,
+  Exportable,
   ExportedEntry,
   ModuleRosters,
   ProviderDefinition,
@@ -18,11 +19,13 @@ import { ModuleContainer } from "../ioc/container";
 /**
  * 读取类上的数组型元数据，未登记时兜底为空数组。
  * providers / imports / exports / controllers 均允许缺省。
+ * 泛型按调用点声明元素形态：imports/controllers 是纯类名单，exports 是 Exportable。
  */
-function readList(target: Constructor<any>, key: string): Constructor<any>[] {
-  return (
-    (Reflect.getMetadata(key, target) as Constructor<any>[] | undefined) || []
-  );
+function readList<T = Constructor<any>>(
+  target: Constructor<any>,
+  key: string,
+): T[] {
+  return (Reflect.getMetadata(key, target) as T[] | undefined) || [];
 }
 
 /**
@@ -38,8 +41,8 @@ function readProviders(target: Constructor<any>): Providers {
 }
 
 /**
- * 在模块自有 providers 中查找 token 的定义条目（useValue / useFactory / useClass 共用）。
- * `"provide" in entry` 同时承担运行时过滤与类型收窄（Constructor 上无 provide）。
+ * 在模块自有 providers 中查找 token 的定义条目（useValue / useFactory / useClass / useExisting 共用）。
+ * providers 只含类与定义条目（Providers 类型收口），typeof 过滤类后即为定义。
  */
 function findDefinition(
   module: Constructor<any>,
@@ -47,15 +50,18 @@ function findDefinition(
 ): ProviderDefinition | undefined {
   return readProviders(module).find(
     (entry): entry is ProviderDefinition =>
-      typeof entry !== "function" &&
-      "provide" in entry &&
-      entry.provide === token,
+      typeof entry !== "function" && entry.provide === token,
   );
 }
 
-/** 条目是否为模块类（模块条目 = re-export 转发） */
-function isModule(target: Constructor<any>): boolean {
-  return Boolean(Reflect.getMetadata(METADATA_KEYS.module, target));
+/** 条目是否为模块类（模块条目 = re-export 转发）。
+ *  参数放宽为 unknown：非函数（token 等）直接返回 false，
+ *  绝不把原始类型递给 Reflect.getMetadata（它只接受 object，传原始类型即 TypeError） */
+function isModule(target: unknown): target is Constructor<any> {
+  return (
+    typeof target === "function" &&
+    Boolean(Reflect.getMetadata(METADATA_KEYS.module, target))
+  );
 }
 
 /** 模块是否标记为 @Global（全局可见性豁免的依据） */
@@ -65,23 +71,45 @@ function isGlobal(target: Constructor<any>): boolean {
 
 /**
  * Nest 铁律启动期校验（fail-fast，元数据写错时启动即报而不是注入期莫名炸）：
- * ① exported provider ⊆ 自身 providers —— exports 是许可，providers 是资格，两个名单都得写
+ * ① exported ⊆ 自身 providers —— exports 是许可，providers 是资格，两个名单都得写；
+ *    三种条目形态（类 / 裸 token / 定义对象引用）统一按"名字在 providers 有户口"校验
  * ② 被 re-export 的模块 ∈ 自身 imports —— 转发的必须是自己看得见的模块
  */
 function assertModuleIntegrity(module: Constructor<any>): void {
-  const providers = readList(module, METADATA_KEYS.providers);
+  const providers = readList<Exportable>(module, METADATA_KEYS.providers);
   const imports = readList(module, METADATA_KEYS.imports);
-  for (const entry of readList(module, METADATA_KEYS.exports)) {
-    if (isModule(entry)) {
-      if (!imports.includes(entry)) {
+
+  for (const entry of readList<Exportable>(module, METADATA_KEYS.exports)) {
+    // 类条目：模块 → re-export 校验；普通 provider → 名单资格校验
+    if (typeof entry === "function") {
+      // isModule 守卫的 else 分支会把 Constructor 排除成 never，
+      // 报错文案里用局部变量固定住类类型
+      const cls: Constructor<any> = entry;
+      if (isModule(entry)) {
+        if (!imports.includes(entry)) {
+          throw new Error(
+            `${module.name} 转发了 ${cls.name}，但它不在自身 imports 中 —— ` +
+              `re-export 的模块必须先被 import`,
+          );
+        }
+      } else if (!providers.includes(cls)) {
         throw new Error(
-          `${module.name} 转发了 ${entry.name}，但它不在自身 imports 中 —— ` +
-            `re-export 的模块必须先被 import`,
+          `${module.name} 导出了 ${cls.name}，但它不在自身 providers 中 —— ` +
+            `exported provider 必须先登记为 provider`,
         );
       }
-    } else if (!providers.includes(entry)) {
+      continue;
+    }
+    // token 形态：裸 token 或定义对象引用 —— 统一取名字查户口
+    const token =
+      typeof entry === "object" && "provide" in entry ? entry.provide : entry;
+    if (
+      !providers.some(
+        (p) => typeof p === "object" && p.provide === token,
+      )
+    ) {
       throw new Error(
-        `${module.name} 导出了 ${entry.name}，但它不在自身 providers 中 —— ` +
+        `${module.name} 导出了 token "${String(token)}"，但它不在自身 providers 中 —— ` +
           `exported provider 必须先登记为 provider`,
       );
     }
@@ -91,8 +119,9 @@ function assertModuleIntegrity(module: Constructor<any>): void {
 /**
  * 递归展开一个模块的 exports 白名单，产出带 owner 的配对名册。
  *
- * 规则：provider 条目 → { provider, source }（owner 记在直接声明它的那一层）；
- * 模块条目 → 递归进它的 exports，owner 随层级更新。
+ * 三种条目形态归一化为"名字"：
+ * - 类条目 → 本身；模块条目 → 递归进它的 exports，owner 随层级更新
+ * - 裸 token → 本身；定义对象引用 → 只取 provide（导出的是名字不是定义）
  * visited 防环：自转发 / 互转发模块链在此截断（返回空集）。
  */
 function expandExports(
@@ -101,17 +130,21 @@ function expandExports(
 ): ExportedEntry[] {
   if (visited.has(source)) return [];
   visited.add(source);
-  return readList(source, METADATA_KEYS.exports).flatMap((entry) => {
-    if (typeof entry !== "function") {
-      throw new Error(
-        `exports 条目必须是类（Constructor），收到：${String(entry)} —— ` +
-          `token 式 Provider（useValue / useFactory）暂不支持`,
-      );
-    }
-    return isModule(entry)
-      ? expandExports(entry, visited)
-      : [{ provider: entry, source }];
-  });
+  return readList<Exportable>(source, METADATA_KEYS.exports).flatMap(
+    (entry): ExportedEntry[] => {
+      if (typeof entry === "function") {
+        return isModule(entry)
+          ? expandExports(entry, visited)
+          : [{ provider: entry, source }];
+      }
+      // token 形态：裸 token 或定义对象引用，统一取名字
+      const token =
+        typeof entry === "object" && "provide" in entry
+          ? entry.provide
+          : entry;
+      return [{ provider: token, source }];
+    },
+  );
 }
 
 /**
@@ -186,22 +219,34 @@ export class Nest {
    * 启动期异步物化：遍历全图模块，把所有 token 定义条目递归解析入库。
    *
    * - 异步边界被限制在启动阶段：消费期解析链保持同步，构造器拿到的永远是解析完的值
+   * - 两遍物化：第一遍 value/factory（纯取值），第二遍 class/existing（可能实例化类）
+   *   —— 保证类构造器里 @Inject factory token 时，factory 已全部就位
    * - 遍历顺序无关紧要：A inject B 时递归会先解析 B 并缓存，轮到 B 时缓存直接命中
-   * - chain 全局共享（不按调用重建）：factory 间跨模块、跨注入点成环时启动期即报
-   * - 两遍物化：先 useFactory（可能异步），再 useClass（同步实例化），
-   *   保证 useClass 实现类的 token 注入发生时 factory 已全部就位
+   * - chain 全局共享（不按调用重建）：token 间跨模块、跨注入点成环时启动期即报
    */
   private async prepareFactories(modules: Constructor<any>[]): Promise<void> {
     const chain = new Set<Token>();
-    for (const kind of ["useFactory", "useClass"] as const) {
+    for (const deferClass of [false, true]) {
       for (const module of modules) {
         for (const entry of readProviders(module)) {
-          if (typeof entry === "function" || !(kind in entry)) continue;
+          const isObj = typeof entry === "object";
+          if (typeof entry === "function" || (isObj && !("provide" in entry)))
+            continue;
+          // 类实例化条目（useClass / useExisting 指向类）延后到第二遍
+          if (
+            (isObj && ("useClass" in entry || "useExisting" in entry)) !==
+            deferClass
+          )
+            continue;
           try {
-            await this.resolveFactory(entry.provide, module, chain);
+            await this.resolveFactory(
+              (entry as ProviderDefinition).provide,
+              module,
+              chain,
+            );
           } catch (err) {
             throw new Error(
-              `模块 ${module.name} 的 ${kind}("${String(entry.provide)}") ` +
+              `模块 ${module.name} 的 token "${String((entry as ProviderDefinition).provide)}" ` +
                 `启动期解析失败：${err instanceof Error ? err.message : String(err)}`,
             );
           }
@@ -210,11 +255,40 @@ export class Nest {
     }
   }
 
+  /** token 定义的查找结果：定义条目 + 它住在哪个模块（owner） */
+  private locateDefinition(
+    token: Token,
+    module: Constructor<any>,
+  ): { definition: ProviderDefinition; owner: Constructor<any> } | undefined {
+    // 1. 本模块自有 providers（现状逻辑）
+    const own = findDefinition(module, token);
+    if (own) return { definition: own, owner: module };
+
+    // 2. 可见性名册回源：exportedEntries 已含 imports 链递归展开 + @Global 并入
+    const hit = this.collectRosters(module).exportedEntries.find(
+      (entry) => entry.provider === token, // provider 放宽为 Constructor | Token 后成立
+    );
+    if (hit) {
+      // 铁律① 保证：导出的 token 必在声明方自有 providers 里。
+      // 未命中即校验被绕过（框架不变量被破坏），带语境 fail-fast 而非非空断言
+      const sourceDefinition = findDefinition(hit.source, token);
+      if (!sourceDefinition) {
+        throw new Error(
+          `token "${String(token)}" 被 ${hit.source.name} 导出但未在其 providers 中` +
+            `登记（框架不变量被破坏，铁律① 校验应已拦截）`,
+        );
+      }
+      return { definition: sourceDefinition, owner: hit.source };
+    }
+    return undefined;
+  }
+
   /**
-   * 启动期递归解析单个 token：useValue 直取 / useFactory 递归执行 / useClass 实例化，
-   * 结果物化进 owner 容器（单例语义：每个定义只解析一次）。
+   * 启动期递归解析单个 token：定位定义与归属 → 按形态物化，结果进 owner 容器。
    *
-   * - await 链即拓扑序：inject 指向的 factory 全部落地后本 factory 才执行（隐式拓扑排序）
+   * - 单例归属声明方：值物化进 owner（定义所在模块）的容器，多个消费方共享同一份
+   *   ——与类 provider 的 locateOwner 语义对齐
+   * - await 链即拓扑序：inject 指向的依赖全部落地后本条目才物化（隐式拓扑排序）
    * - 缓存判断放在防环前：菱形依赖（已完成解析的 token 再次被引用）不会误报成环
    * - 仅在启动期 prepareFactories 内运行；消费期 resolveToken 查容器必然命中
    */
@@ -223,48 +297,90 @@ export class Nest {
     module: Constructor<any>,
     chain: Set<Token>,
   ): Promise<any> {
-    const container = this.containerOf(module);
+    // 1. 定位定义与归属：自有 providers 优先，其次可见性名册回源（imports 展开 ∪ @Global）
+    const located = this.locateDefinition(token, module);
+    if (!located) {
+      throw new Error(
+        `token "${String(token)}" 未在 ${module.name} 的可见范围内注册` +
+          `（自有 providers / imports 链 exports / @Global 均未命中）`,
+      );
+    }
+    const { definition, owner } = located;
+    const container = this.containerOf(owner);
 
-    // 1. 查缓存：已解析直接返回（终态，保证单例）
+    // 2. 查缓存：已解析直接返回（终态，保证单例）
     const cached = container.get(token);
     if (cached !== undefined) return cached;
 
-    // 2. 防环：token 解析链上重复出现即报错
+    // 3. 防环：token 解析链上重复出现即报错
     if (chain.has(token))
       throw new Error(
-        `factory 循环依赖: ${[...chain, token].map(String).join(" → ")}`,
+        `token 循环依赖: ${[...chain, token].map(String).join(" → ")}`,
       );
     chain.add(token);
 
-    // 3. 找定义条目（本模块自有 providers），未注册 fail-fast
-    const definition = findDefinition(module, token);
-    if (!definition) {
-      throw new Error(
-        `token "${String(token)}" 未在 ${module.name} 的 providers 中注册` +
-          `（useValue / useFactory / useClass 定义条目）`,
-      );
-    }
+    // 4. 形态分发收口在 materialize（ProviderDefinition 的唯一消费点）；
+    //    依赖解析发生在 owner 上下文 —— 定义住在谁家，依赖就按谁家的可见性查
+    const value = await this.materialize(definition, owner, chain);
+    container.append(token, value);
+    return value;
+  }
 
-    // 4. useValue：常量直取，不递归、不入容器
+  /**
+   * 按定义形态分发物化 —— ProviderDefinition 全部联合成员的唯一消费点。
+   *
+   * owner 是定义条目所在的模块（不一定是发起解析的消费方）：
+   * 实现类的类依赖、inject 的 token 依赖均按 owner 的可见性解析。
+   *
+   * 维护约定：新增联合成员时，只需在此加一个分支；末尾的 never 赋值会对
+   * 未处理的新成员编译报错，把「改类型到处报错、漏改一处静默出错」
+   * 的散射式维护收口为单点。
+   */
+  private async materialize(
+    definition: ProviderDefinition,
+    owner: Constructor<any>,
+    chain: Set<Token>,
+  ): Promise<unknown> {
+    // useValue：常量直取（同样入容器，消费期统一查表）
     if ("useValue" in definition) return definition.useValue;
 
-    // 5. useFactory：先递归解析 inject 依赖，全部落地后 factory 才调用
+    // useFactory：先递归解析 inject 依赖，全部落地后 factory 才调用
     if ("useFactory" in definition) {
       const deps = await Promise.all(
         (definition.inject ?? []).map((dep) =>
-          this.resolveFactory(dep, module, chain),
+          this.resolveFactory(dep, owner, chain),
         ),
       );
-      const value = await definition.useFactory(...deps);
-      container.append(token, value);
-      return value;
+      return definition.useFactory(...deps);
     }
 
-    // 6. useClass：实例化实现类（类依赖走既有同步递归解析链），按 token 缓存
-    const impl = definition.useClass;
-    const instance = new impl(...this.resolveDependencies(impl, module));
-    container.append(token, instance);
-    return instance;
+    // useClass：实例化实现类（类依赖按 owner 可见性走同步递归解析链）
+    if ("useClass" in definition) {
+      const impl = definition.useClass;
+      return new impl(...this.resolveDependencies(impl, owner));
+    }
+
+    // useExisting：别名转发 —— 转投目标 token，与目标共享同一份值
+    if ("useExisting" in definition) {
+      const target = definition.useExisting;
+      if (typeof target !== "function") {
+        // token 目标：递归 token 解析（别名 → 别名 → … → 终值；成环由共享 chain 报）
+        return this.resolveFactory(target, owner, chain);
+      }
+      // 类目标：走类解析链（可见性名册 + 类容器缓存），与 useClass 同层；
+      // token 物化入口没有类祖先，chain 从空起
+      return this.resolveClassInstance(
+        target,
+        owner,
+        this.collectRosters(owner),
+        new Set(),
+      );
+    }
+
+    // 穷尽检查：所有成员处理后 definition 应为 never；
+    // 新增联合成员而未在此加分及时，本行编译报错
+    const _exhaustive: never = definition;
+    return _exhaustive;
   }
 
   /**
@@ -309,7 +425,8 @@ export class Nest {
     globalEntries: ExportedEntry[],
   ): void {
     for (const module of modules) {
-      const entryMap = new Map<Constructor<any>, ExportedEntry>();
+      // key 为类或 token：exports 放宽后名册同时承载类条目与 token 条目
+      const entryMap = new Map<Constructor<any> | Token, ExportedEntry>();
       for (const source of readList(module, METADATA_KEYS.imports)) {
         for (const entry of expandExports(source)) {
           entryMap.set(entry.provider, entry);
@@ -445,39 +562,47 @@ export class Nest {
   }
 
   /**
-   * 解析 @Inject 显式 token（useValue / useFactory / useClass）：在消费方自有 providers 的定义条目里查找。
+   * 解析 @Inject 显式 token：定位定义（自有 providers → 名册回源）后查 owner 容器。
    *
-   * - 未注册 fail-fast —— 静默注入 undefined 比抛错更难排查
-   * - useValue：常量语义，直接取元数据里的值
-   * - useFactory / useClass：启动期已物化进 owner 容器，此处同步取现成值
-   * - 当前边界：只查消费方自有 providers，跨模块（imports / global）的 token
-   *   转发暂不支持，未注册报错信息中说明
+   * - 未命中 fail-fast —— 静默注入 undefined 比抛错更难排查
+   * - 全部定义形态（useValue / useFactory / useClass / useExisting）启动期均已
+   *   物化进 owner 容器，此处同步查表现成值，不做任何运行时创建
+   * - has 守卫：物化未完成即被引用（别名 ↔ 类互相引用的环）启动期即报
    */
   private resolveToken(
     token: Token,
     target: Constructor<any>,
     module: Constructor<any>,
   ): any {
-    const definition = findDefinition(module, token);
-    if (!definition) {
+    const located = this.locateDefinition(token, module);
+    if (!located) {
       throw new Error(
         `${target.name} 通过 @Inject 注入的 token "${String(token)}" ` +
-          `未在 ${module.name} 的 providers 中注册（useValue / useFactory / useClass ` +
-          `定义条目，当前仅支持消费方自有 providers 中的定义）`,
+          `未在 ${module.name} 的可见范围内注册` +
+          `（自有 providers / imports 链 exports / @Global 均未命中）`,
       );
     }
-    if ("useFactory" in definition || "useClass" in definition) {
-      return this.containerOf(module).get(definition.provide);
+    // 值归属声明方容器：own 命中时 owner === module，跨模块命中时切到 source
+    const container = this.containerOf(located.owner);
+    if (!container.has(token)) {
+      throw new Error(
+        `token "${String(token)}" 尚未物化即被 ${target.name} 引用（疑似循环依赖）`,
+      );
     }
-    return definition.useValue;
+    return container.get(token);
   }
 
   /**
    * 解析单个构造器参数：确定实例归属 → 校验可见性 → 查缓存或实例化（递归）。
    *
+   * target 为解析链的根类（通常是 Controller），作为根标记进入 chain——
+   * 类依赖链绕回根时（A → B → A），resolveDependencies 入口检查即报。
+   *
    * @param provider 已通过类型守卫的依赖类
    * @param module 发起解析的模块（默认归属 + 报错语境）
    * @param rosters 消费方模块的可见性名册
+   * @param chain 祖先装配链（不含 provider 本身）
+   * @param target 类解析链的根
    */
   private resolveProvider(
     provider: Constructor<any>,
@@ -485,6 +610,27 @@ export class Nest {
     rosters: ModuleRosters,
     chain: Set<Constructor<any>>,
     target: Constructor<any>,
+  ): any {
+    return this.resolveClassInstance(
+      provider,
+      module,
+      rosters,
+      new Set([...chain, target]),
+    );
+  }
+
+  /**
+   * 类实例化的公共底层：归属定位 → 可见性校验 → 缓存命中或实例化。
+   *
+   * chain 为"装配中"的祖先链（不含 provider 本身），是否加入根标记由调用方决定：
+   * 构造器依赖链有根（Controller）时加入；token 物化入口（useClass / useExisting
+   * 指向类）没有类祖先，从空链起——绕回检测交给 resolveDependencies 的递归路径。
+   */
+  private resolveClassInstance(
+    provider: Constructor<any>,
+    module: Constructor<any>,
+    rosters: ModuleRosters,
+    chain: Set<Constructor<any>>,
   ): any {
     const { container, contextModule } = this.locateOwner(
       provider,
@@ -498,13 +644,7 @@ export class Nest {
 
     const instance =
       cachedInstance ??
-      new provider(
-        ...this.resolveDependencies(
-          provider,
-          contextModule,
-          new Set([...chain, target]),
-        ),
-      );
+      new provider(...this.resolveDependencies(provider, contextModule, chain));
     if (!cachedInstance) {
       container.append(provider, instance);
     }

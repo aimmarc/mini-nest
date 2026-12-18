@@ -4,7 +4,7 @@
  * 启动会触发 executor 的"构造器参数类型丢失"错误，属预期行为。
  */
 import { Injectable } from "./libs/nest";
-import { UserService } from "./user.service";
+import { UserService } from "./modules/user/user.service";
 
 @Injectable()
 export class AppService {
