@@ -1,0 +1,21 @@
+src/modules/logger/logger.module.ts
+  h_cf3d1ed8e2b93c 6-7,14,16
+src/libs/nest/core/executor.ts
+  h_cf3d1ed8e2b93c 95-99,144
+  h_cf3d1ed8e2b93c 100-101,112,366-369,452-467,564-573
+src/app.controller.ts
+  h_cf3d1ed8e2b93c 12,30,40
+src/tests/nest.test.ts
+  h_cf3d1ed8e2b93c 700-828
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "feb5212a22d61f5dcc1c34ac1868fe8ab3d48755",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
