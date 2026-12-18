@@ -31,7 +31,7 @@ curl -X POST http://localhost:3000/app/postTest \
 | `@Get/@Post/@Put/@Delete/@Patch` | 方法 | 登记路由（数组追加，多方法互不覆盖），并包装方法以解析参数 |
 | `@Param/@Query/@Body/@Headers` | 参数 | 声明式取值：从 `ctx.params / query / request.body / headers` 按参数位置注入 |
 | `@Injectable()` | 类 | 标记可注入（收集由 `design:paramtypes` 反射完成） |
-| `@Inject('TOKEN')` | 参数 | 按自定义 token 注入（string / symbol），优先于构造器类型反射 |
+| `@Inject('TOKEN')` | 参数 | 按自定义 token 注入（string / symbol / class），优先于构造器类型反射 |
 | `@Module({...})` | 类 | IoC 登记边界：controllers + providers + imports + exports |
 | `@Global()` | 类 | 全局模块：豁免消费方 imports，向所有模块开放 exports |
 
@@ -40,7 +40,7 @@ curl -X POST http://localhost:3000/app/postTest \
 - **模块化 IoC 容器**：每个模块独立容器，`imports / exports` 封装边界，跨模块依赖按 `{provider, source}` 名册定位归属方，单例全局唯一
 - **单根启动**：`execute(AppModule)` 沿 imports 递归登记整个模块图（防环 + 非法条目 fail-fast）
 - **启动两阶段**：先做模块完整性校验（exported ⊆ providers、转发模块 ∈ imports），再预计算各模块依赖名册
-- **token 注入**：`@Inject` + `useValue` 常量提供者，token 缺失启动即报错
+- **token 注入**：`useValue` / `useFactory`（async + `inject` 依赖）/ `useClass` / `useExisting` 全形态，token 缺失启动即报错
 - **循环依赖检测**：`chain` 集合贯穿递归，报错带完整链条（`A → B → A`）
 - **健壮的失败诊断**：
   - 参数类型是 `Object`（interface / any / 联合类型编译产物）→ 明确报错
@@ -92,6 +92,9 @@ src/
 - 全局模块：`@Global()` 全量开放、声明方持有容器、顺序无关
 - 单根启动：`execute(AppModule)` 递归登记模块图 + 完整性铁律校验
 - token 注入：`@Inject(token)` + `useValue`（string / symbol，缺失即 fail-fast）
+- token 体系完整化：`useFactory`（async factory + `inject` 依赖，启动期全图物化，消费期同步查表）/ `useClass`（实现类替换）/ `useExisting`（别名共享同一实例）
+- 类作 token：类可作 `provide` / `exports` / `@Inject` / 构造器参数类型（paramtype 即 token），铁律校验与可见性全链路打通
+- 跨模块 token 转发：token 形态提供者经 `exports` / `@Global` 开放，单例归属声明方容器
 - 路由：方法级装饰器、参数级取值、路径前缀、异步 handler、统一 500 兜底
 - 测试：node:test 覆盖模块隔离、global 单例、防环、token、路由全链路
 
@@ -99,8 +102,7 @@ src/
 
 **框架层**
 
-- [ ] token 体系完整化：`useClass` / `useFactory` / `useExisting` / multi providers
-- [ ] 跨模块 token 转发：useValue 等非类提供者支持经 exports / 全局模块开放
+- [ ] multi providers：同 token 多值聚合（`useValue` 之外的 `@Inject` 数组语义）
 - [ ] 循环依赖解析：`forwardRef` 占位实例 + 延迟解引用（当前只做检测）
 - [ ] 作用域：请求级实例（request scope）、`@Optional()` 可选依赖
 - [ ] 生命周期钩子：`onModuleInit` / `onApplicationBootstrap` 等
