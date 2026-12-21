@@ -9,7 +9,14 @@ import {
 import { Resolver } from "./resolver";
 import { assertModuleIntegrity } from "./integrity";
 import { expandExports } from "./roster";
-import { isGlobal, isModule, readList, readProviders } from "./metadata";
+import {
+  isDynamicModule,
+  isGlobal,
+  isModule,
+  mergeDynamicMetadata,
+  readList,
+  readProviders,
+} from "./metadata";
 import { mountRoutes, registerRoutes } from "./router";
 
 /**
@@ -39,7 +46,6 @@ export class Nest {
     const globalEntries: ExportedEntry[] = [];
     this.scanModuleGraph(root, visited, globalEntries);
     const modules = [...visited];
-
     // 阶段二：名册预计算（global 条目并入每个模块的可见集）
     // 必须先于物化：useClass 实例化走 resolveDependencies，依赖名册已就绪
     this.prepareRosters(modules, globalEntries);
@@ -50,7 +56,11 @@ export class Nest {
     // 阶段四：路由注册 + 挂载（HTTP 层）
     const routes = modules
       .map((module) =>
-        registerRoutes(readList(module, METADATA_KEYS.controllers), module, this.resolver),
+        registerRoutes(
+          readList(module, METADATA_KEYS.controllers),
+          module,
+          this.resolver,
+        ),
       )
       .flat();
     mountRoutes(this.app, routes);
@@ -76,9 +86,18 @@ export class Nest {
       globalEntries.push(...expandExports(module));
     }
     for (const entry of readList(module, METADATA_KEYS.imports)) {
+      // 动态条目：先归一化（providers/imports/exports/global 合并到目标类元数据）
+      // 再递归进入目标类 —— 合并必须先于递归，否则递归内的铁律校验会误判
+      // 「导出了未登记的 token」。continue：动态条目只是 imports 的一种形态，
+      // 不得吞掉遍历中它之后的其他兄弟条目
+      if (isDynamicModule(entry)) {
+        mergeDynamicMetadata(entry);
+        this.scanModuleGraph(entry.module, visited, globalEntries);
+        continue;
+      }
       if (!isModule(entry)) {
         throw new Error(
-          `${module.name} 的 imports 条目必须是 @Module 类，收到：` +
+          `${module.name} 的 imports 条目必须是 @Module 类或 DynamicModule（含已打 @Module 的 module 字段），收到：` +
             `${String((entry as any)?.name ?? entry)}`,
         );
       }

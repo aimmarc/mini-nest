@@ -1,6 +1,6 @@
 # mini-nest
 
-从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、路由装饰器、守卫与参数管道、循环依赖检测。
+从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、动态模块、配置体系、路由装饰器、守卫与参数管道、循环依赖检测。
 
 ## 快速开始
 
@@ -42,6 +42,9 @@ curl -X POST http://localhost:3000/app/postTest \
 - **单根启动**：`execute(AppModule)` 沿 imports 递归登记整个模块图（防环 + 非法条目 fail-fast）
 - **启动两阶段**：先做模块完整性校验（exported ⊆ providers、转发模块 ∈ imports），再预计算各模块依赖名册
 - **token 注入**：`useValue` / `useFactory`（async + `inject` 依赖）/ `useClass` / `useExisting` 全形态，token 缺失启动即报错
+- **动态模块**：`forRoot` 等静态工厂产出 `DynamicModule` 对象，启动图扫描在边界做结构判别与归一化（providers / imports / exports 追加合并、`global` 动态标记与 `@Global` 同链路），下游名册 / 物化 / 路由管线零感知
+- **配置模块**：`ConfigModule.forRoot` + `ConfigService`——dotenv 加载 `.env`（先命中先用，环境变量不覆盖已有）、`registerAs` 命名空间折叠、点路径 `get`、进程内缓存；`isGlobal: true` 全局可注入
+- **异步连接装配样本**：`DBModule.forRootAsync` 的 useFactory 注入 ConfigService 取值建连（依赖拓扑由容器排序，启动期 fail-fast）
 - **循环依赖检测**：`chain` 集合贯穿递归，报错带完整链条（`A → B → A`）
 - **请求生命周期拦截**：守卫链（启动期 DI 解析进路由表，请求期顺序短路）→ 参数位流水线（取值 → 管道转换 → DTO 校验，`HttpError` 按状态码响应）
 - **参数校验**：无 key 参数位接 DTO（body / query / param 三通道），`class-validator` + `class-transformer`（`plainToInstance` + whitelist），失败聚合文案抛 400
@@ -65,19 +68,22 @@ src/
 │   │   ├── integrity.ts     #     模块铁律启动期校验
 │   │   └── roster.ts        #     exports 名册展开
 │   ├── aop/guards.ts        #   @UseGuards 守卫装饰器
+│   ├── config/              #   module.ts（ConfigModule.forRoot + registerAs）、service.ts（ConfigService）
 │   ├── ioc/                 #   container.ts（模块容器）、module.ts（登记边界 + @Global）
 │   ├── di/injectable.ts     #   @Injectable / @Inject
 │   ├── http/                #   controller.ts、route.ts、param.ts（Web 层装饰器）
 │   ├── types.ts             #   公共类型 + 元数据 key（METADATA_KEYS）
 │   └── index.ts             #   barrel 出口
-├── app.module.ts            # 根模块（useValue / useFactory / useClass / 类 token 装配样本）
+├── app.module.ts            # 根模块（useValue / useFactory / useClass / 类 token / 动态模块装配样本）
 ├── config.ts                # 应用配置（经 APP_CONFIG token 注入）
+├── config/                  # mysql.config.ts（registerAs 命名空间声明样本）
 ├── modules/                 # 演示业务模块
 │   ├── user/                #   controller / service / dto（class-validator 校验）/ pipes（参数管道样本）
 │   ├── menu/                #   menu.module / menu.service
 │   ├── logger/              #   logger.module（@Global 全局依赖样本）+ 两个 service
 │   ├── guard/               #   ControllerGuard（守卫样本：类作 token + @Inject 注入）
-│   └── cache/               #   redis.providers（useFactory / useClass token 装配样本）
+│   ├── cache/               #   redis.providers（useFactory / useClass token 装配样本）
+│   └── database/            #   db.module（forRootAsync 异步工厂 + inject ConfigService 建连样本）
 ├── tests/                   # node:test 用例（模块隔离 / global / token / 守卫 / 校验 / 管道）
 └── examples/                # 装饰器示例（01 → 07）
 ```
@@ -113,6 +119,8 @@ src/
 - 参数管道：参数位第二参挂 pipe（`@Query("key", pipe)` / `@Query(pipe)`），转换先于校验，转换失败抛 400
 - 参数校验：无 key 参数位接 DTO（body / query / param 三通道），`class-validator` + `class-transformer`，失败聚合文案抛 `HttpError(400)`
 - executor 按职责拆分：编排 / DI 引擎 / HTTP / 校验 / 管道 / 元数据 / 铁律 / 名册 八个模块
+- 动态模块：`forRoot` 工厂 + `DynamicModule` 对象条目（`module` 必填字段作运行期结构判据），scan 边界归一化合并进模块类元数据，`global` 动态标记复用 `@Global` 豁免链路
+- 配置模块：`ConfigModule.forRoot`（`isGlobal` / `envFilePath` / `cache` / `load`）+ `ConfigService`（dotenv 来源折叠：文件进 store、写回 process.env 不覆盖已有；`registerAs` 命名空间；点路径下钻 `get`）——首个长在 DynamicModule 机制上的生态能力包
 - 路由：方法级装饰器、参数级取值、路径前缀、异步 handler、统一错误兜底（HttpError 状态码 + 500 兜底）
 - 测试：node:test 覆盖模块隔离、global 单例、防环、token、守卫、校验、管道全链路
 
@@ -126,7 +134,6 @@ src/
 - [ ] 生命周期钩子：`onModuleInit` / `onApplicationBootstrap` 等
 - [ ] AOP 补全：interceptors（环绕前后）/ exception filters（分类兜底），全局注册语义
 - [ ] 中间件管道、静态资源、响应序列化约定
-- [ ] 配置模块：ConfigModule + 环境变量加载与校验
 
 **服务端生态**
 

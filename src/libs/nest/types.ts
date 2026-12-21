@@ -99,7 +99,7 @@ export type Exportable = Constructor<any> | Token | ProviderDefinition;
 
 /** @Module 装饰器的元数据 */
 export interface ModuleMetadataType {
-  imports?: Array<Constructor<any>>;
+  imports?: Array<Constructor<any>> | any;
   controllers?: Array<Constructor<any>>;
   providers?: Providers;
   exports?: Exportable[];
@@ -157,4 +157,22 @@ export type GuardRef = Constructor<CanActivate> | CanActivate;
 
 export interface PipeTransform {
   transform: (value: any) => any;
+}
+
+export interface ConfigOptions {
+  isGlobal?: boolean;
+  envFilePath?: string[];
+  cache?: boolean;
+  load?: ConfigFactory[];
+  ignoreEnvFile?: boolean;
+}
+
+export interface DynamicModule extends ModuleMetadataType {
+  module: any; // 唯一必填字段
+  global?: boolean;
+}
+
+export interface ConfigFactory {
+  provide: string;
+  useFactory: () => Record<string, any>;
 }

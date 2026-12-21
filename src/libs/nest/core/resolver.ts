@@ -6,11 +6,7 @@ import {
   Token,
 } from "../types";
 import { ModuleContainer } from "../ioc/container";
-import {
-  assertParamType,
-  findDefinition,
-  readProviders,
-} from "./metadata";
+import { assertParamType, findDefinition, readProviders } from "./metadata";
 
 /**
  * 运行时 DI 引擎：token 物化（useValue / useFactory / useClass / useExisting）
