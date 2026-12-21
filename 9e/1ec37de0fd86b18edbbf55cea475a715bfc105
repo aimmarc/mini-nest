@@ -1,0 +1,47 @@
+src/app.service.ts
+  h_cf3d1ed8e2b93c 6
+src/libs/nest/core/executor.ts
+  h_cf3d1ed8e2b93c 13,16,18,62,89-97
+  h_cf3d1ed8e2b93c 12,14-15,17,19,59-61,63,100
+src/app.module.ts
+  h_cf3d1ed8e2b93c 9,17,21-22,54-61
+  h_cf3d1ed8e2b93c 14-16,18,52-53,62
+src/libs/nest/index.ts
+  h_cf3d1ed8e2b93c 26-27
+src/config/mysql.config.ts
+  h_cf3d1ed8e2b93c 1-9
+src/libs/nest/types.ts
+  h_cf3d1ed8e2b93c 102,161-178
+src/libs/nest/config/module.ts
+  h_cf3d1ed8e2b93c 1-4,6-33
+  h_cf3d1ed8e2b93c 5
+src/libs/nest/core/metadata.ts
+  h_cf3d1ed8e2b93c 7,60-67,97-109
+  h_cf3d1ed8e2b93c 68-71,110-120
+src/modules/database/db.module.ts
+  h_cf3d1ed8e2b93c 1-7,9-33
+  h_cf3d1ed8e2b93c 8
+src/libs/nest/config/service.ts
+  h_cf3d1ed8e2b93c 1-39
+.gitignore
+  h_cf3d1ed8e2b93c 6-7
+README.md
+  h_cf3d1ed8e2b93c 3,45-47,71,77,79,85-86,122-123
+package-lock.json
+  h_cf3d1ed8e2b93c 13,412-426
+package.json
+  h_cf3d1ed8e2b93c 17
+src/libs/nest/core/resolver.ts
+  h_cf3d1ed8e2b93c 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9e1ec37de0fd86b18edbbf55cea475a715bfc105",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
