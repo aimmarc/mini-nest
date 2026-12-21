@@ -58,6 +58,9 @@ export function validateArgs(
 
     // 校验管道转换后的值：转换与校验在同一条参数位流水线上先后接力
     const instance = plainToInstance(DtoClass, args[meta.index] ?? {});
+    // 转换后的实例写回参数位：@Type 转换（query 的 string→number）与
+    // whitelist 剥离的结果对 handler 可见，handler 拿到的永远是干净的 DTO 实例
+    args[meta.index] = instance;
     const errors = validateSync(instance, {
       whitelist: true, // 剥离 DTO 未声明的字段
       forbidNonWhitelisted: false,

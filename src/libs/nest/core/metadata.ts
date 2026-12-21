@@ -107,7 +107,7 @@ export function assertParamType(
  */
 export function mergeDynamicMetadata(entry: DynamicModule) {
   const target = entry.module;
-  for (const key of ["providers", "imports", "exports"] as const) {
+  for (const key of ["providers", "imports", "exports", "controllers"] as const) {
     const incoming = entry[key];
     if (Array.isArray(incoming) && incoming.length) {
       const existing = Reflect.getMetadata(key, target) ?? [];

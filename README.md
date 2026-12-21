@@ -44,7 +44,7 @@ curl -X POST http://localhost:3000/app/postTest \
 - **token 注入**：`useValue` / `useFactory`（async + `inject` 依赖）/ `useClass` / `useExisting` 全形态，token 缺失启动即报错
 - **动态模块**：`forRoot` 等静态工厂产出 `DynamicModule` 对象，启动图扫描在边界做结构判别与归一化（providers / imports / exports 追加合并、`global` 动态标记与 `@Global` 同链路），下游名册 / 物化 / 路由管线零感知
 - **配置模块**：`ConfigModule.forRoot` + `ConfigService`——dotenv 加载 `.env`（先命中先用，环境变量不覆盖已有）、`registerAs` 命名空间折叠、点路径 `get`、进程内缓存；`isGlobal: true` 全局可注入
-- **异步连接装配样本**：`DBModule.forRootAsync` 的 useFactory 注入 ConfigService 取值建连（依赖拓扑由容器排序，启动期 fail-fast）
+- **数据库接入（Prisma）**：`DBModule.forRootAsync` 的 useFactory 注入 ConfigService 取值，经 driver adapter（`@prisma/adapter-mariadb`）构造 `PrismaClient` 单例——Prisma 7 无内置引擎，连接参数与池策略全部走 adapter；`$queryRaw` 作复杂 SQL 逃生舱
 - **循环依赖检测**：`chain` 集合贯穿递归，报错带完整链条（`A → B → A`）
 - **请求生命周期拦截**：守卫链（启动期 DI 解析进路由表，请求期顺序短路）→ 参数位流水线（取值 → 管道转换 → DTO 校验，`HttpError` 按状态码响应）
 - **参数校验**：无 key 参数位接 DTO（body / query / param 三通道），`class-validator` + `class-transformer`（`plainToInstance` + whitelist），失败聚合文案抛 400
@@ -77,16 +77,20 @@ src/
 ├── app.module.ts            # 根模块（useValue / useFactory / useClass / 类 token / 动态模块装配样本）
 ├── config.ts                # 应用配置（经 APP_CONFIG token 注入）
 ├── config/                  # mysql.config.ts（registerAs 命名空间声明样本）
+├── prisma/                  # schema.prisma（数据模型唯一声明源：model User ← db pull 内省 + @map 命名映射）
+├── prisma7.config.ts        # Prisma 7 CLI 配置（datasource url 读 DATABASE_URL）
 ├── modules/                 # 演示业务模块
 │   ├── user/                #   controller / service / dto（class-validator 校验）/ pipes（参数管道样本）
 │   ├── menu/                #   menu.module / menu.service
 │   ├── logger/              #   logger.module（@Global 全局依赖样本）+ 两个 service
 │   ├── guard/               #   ControllerGuard（守卫样本：类作 token + @Inject 注入）
 │   ├── cache/               #   redis.providers（useFactory / useClass token 装配样本）
-│   └── database/            #   db.module（forRootAsync 异步工厂 + inject ConfigService 建连样本）
+│   └── database/            #   db.module（PrismaClient 经 driver adapter 装配）/ db.repository（ORM 数据访问层）/ db.controller（CRUD 演示端点）/ db.dto
 ├── tests/                   # node:test 用例（模块隔离 / global / token / 守卫 / 校验 / 管道）
 └── examples/                # 装饰器示例（01 → 07）
 ```
+
+> `src/generated/prisma/`（Prisma 生成物）与 `.env`（含连接串）已 gitignore，clone 后需 `npx prisma generate` 重建 client。
 
 ## 核心机制：两阶段模式
 
@@ -121,6 +125,7 @@ src/
 - executor 按职责拆分：编排 / DI 引擎 / HTTP / 校验 / 管道 / 元数据 / 铁律 / 名册 八个模块
 - 动态模块：`forRoot` 工厂 + `DynamicModule` 对象条目（`module` 必填字段作运行期结构判据），scan 边界归一化合并进模块类元数据，`global` 动态标记复用 `@Global` 豁免链路
 - 配置模块：`ConfigModule.forRoot`（`isGlobal` / `envFilePath` / `cache` / `load`）+ `ConfigService`（dotenv 来源折叠：文件进 store、写回 process.env 不覆盖已有；`registerAs` 命名空间；点路径下钻 `get`）——首个长在 DynamicModule 机制上的生态能力包
+- ORM 接入（Prisma 7）：`db pull` 内省存量库生成 schema → `generate` 产出类型化 client；`DBModule.forRootAsync` 工厂经 driver adapter 构造 `PrismaClient` 单例（adapter 参数来自 ConfigService）；Repository 层 `create / findMany / count / findUnique / $queryRaw` 全类型推导；CRUD 演示端点真库冒烟通过（BigInt 序列化等驱动差异已处理）
 - 路由：方法级装饰器、参数级取值、路径前缀、异步 handler、统一错误兜底（HttpError 状态码 + 500 兜底）
 - 测试：node:test 覆盖模块隔离、global 单例、防环、token、守卫、校验、管道全链路
 
@@ -137,7 +142,7 @@ src/
 
 **服务端生态**
 
-- [ ] 数据库接入：ORM 集成（TypeORM / Prisma 选型）、连接池管理、Repository 模式、事务
+- [ ] ORM 对照实验：TypeORM（forRootAsync / forFeature 装饰器实体形态，复刻 @nestjs/typeorm 装配模式）
 - [ ] 数据建模：migration 迁移管理、实体关系（一对一 / 一对多 / 多对多）
 - [ ] 缓存层：Redis 集成、缓存装饰器（@Cacheable）、缓存失效策略、分布式锁
 - [ ] 会话与认证：session / JWT 双方案、 RBAC 权限模型、接口鉴权守卫

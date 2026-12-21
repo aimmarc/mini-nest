@@ -1,0 +1,20 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// 现有 users 表的内省结果：模型用 PascalCase（API 侧 prisma.user），
+// 表名/列名经 @map 映射回数据库的 snake_case，两边命名互不污染
+model User {
+  id        Int       @id @default(autoincrement()) @db.UnsignedInt
+  name      String    @db.VarChar(64)
+  email     String    @unique(map: "email") @db.VarChar(128)
+  age       Int?      @db.UnsignedInt
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamp(0)
+
+  @@map("users")
+}
