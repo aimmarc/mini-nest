@@ -1,17 +1,28 @@
-import { ArgMeta, ArgSource, METADATA_KEYS } from "../types";
+import { ArgMeta, ArgSource, METADATA_KEYS, PipeTransform } from "../types";
 
 /**
  * 参数装饰器工厂：Param/Query/Body/Headers 共用同一套「标记 + 登记」，
  * 只差 source（从 ctx 哪里取值）。消费逻辑在 route.ts 的包装方法里。
  */
 function createArgDecorator(source: ArgSource) {
-  return (key?: string): ParameterDecorator =>
+  // key 可省略且可直接传 pipe（对齐 Nest：@Query(pipe) 与 @Query("key", pipe) 双形态），
+  // 靠第一个实参的类型判别：string = key，对象 = pipe
+  return (
+    key?: string | PipeTransform,
+    ...pipes: PipeTransform[]
+  ): ParameterDecorator =>
     (target, propertyKey, index) => {
+      const realKey = typeof key === "string" ? key : undefined;
+      const realPipes =
+        typeof key === "string"
+          ? pipes
+          : [key, ...pipes].filter((p): p is PipeTransform => Boolean(p));
       collectArg(target, {
         propertyKey: String(propertyKey),
         index,
         source,
-        key,
+        key: realKey,
+        pipes: realPipes,
       });
     };
 }

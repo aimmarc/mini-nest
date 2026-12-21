@@ -17,3 +17,9 @@ export * from "./http/param";
 
 // 核心编排器
 export * from "./core/executor";
+
+// AOP
+export { HttpError } from "./core/validator";
+export { applyPipes } from "./core/pipes";
+
+export * from "./aop/guards";

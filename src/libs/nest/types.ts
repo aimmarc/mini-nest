@@ -1,3 +1,5 @@
+import { Context } from "koa";
+
 /**
  * 公共类型模块 —— 项目内所有类型与元数据 key 集中在这里
  */
@@ -27,6 +29,8 @@ export interface RouteEntry {
   routeInfo: RouteInfo;
   /** 拼接控制器前缀后的完整匹配路径（@Controller('/api') + @Get('/ping') → /api/ping） */
   url: string;
+  /** 启动期解析好的守卫实例链（类级在前、方法级在后；顺序即执行顺序） */
+  guards: CanActivate[];
 }
 
 // ── 参数装饰器 ──────────────────────────────────────────────
@@ -47,6 +51,7 @@ export interface ArgMeta {
   source: ArgSource;
   /** source 内部的键；@Body 不传 key 时取整个 body */
   key?: string;
+  pipes?: PipeTransform[];
 }
 
 /** @Inject 参数装饰器登记的元数据（声明阶段记账，消费在 resolveDependencies 里按 index 对号入座） */
@@ -132,4 +137,24 @@ export const METADATA_KEYS = {
   module: "module",
   /** tsc emitDecoratorMetadata 自动写入的构造器参数类型 */
   paramtypes: "design:paramtypes",
+  guards: "__guards__",
 } as const;
+
+export interface CanActivate {
+  canActivate(context: ExecutionContext): boolean | Promise<boolean>;
+}
+
+/** 守卫拿到的调用上下文：Koa ctx + 命中的 controller 实例与方法名 */
+export interface ExecutionContext {
+  ctx: Context;
+  controller: object;
+  /** 命中的方法名（与 RouteInfo.name 同源，供元数据反射定位） */
+  handler: string;
+}
+
+/** UseGuards 可接受的守卫形态：类引用（启动期经 DI 实例化）或现成实例 */
+export type GuardRef = Constructor<CanActivate> | CanActivate;
+
+export interface PipeTransform {
+  transform: (value: any) => any;
+}

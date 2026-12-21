@@ -1,3 +1,5 @@
+import { applyPipes } from "../core/pipes";
+import { validateArgs } from "../core/validator";
 import { ArgMeta, HttpMethod, METADATA_KEYS, RouteInfo } from "../types";
 
 /**
@@ -15,15 +17,20 @@ function createRouteDecorator(type: HttpMethod) {
       const originFn: (...args: any[]) => any = desc.value;
       desc.value = function (this: any, ctx: any) {
         const bindFn = originFn.bind(this);
-        const metas = ((Reflect.getMetadata(METADATA_KEYS.args, target) as
-          | ArgMeta[]
-          | undefined) ?? []).filter((m) => m.propertyKey === String(name));
+        const metas = (
+          (Reflect.getMetadata(METADATA_KEYS.args, target) as
+            | ArgMeta[]
+            | undefined) ?? []
+        ).filter((m) => m.propertyKey === String(name));
         // 无参数装饰器：保持原样，把整个 ctx 交给方法
         if (metas.length === 0) return bindFn(ctx);
+        // 参数位流水线：取值（resolveArg）→ 管道转换（applyPipes）→ 校验（validateArgs）
+        // 校验吃转换后的值（转换先于校验），失败抛 HttpError(400) 落分发循环 catch
         const args: any[] = [];
         metas.forEach((m) => {
-          args[m.index] = resolveArg(m, ctx);
+          args[m.index] = applyPipes(resolveArg(m, ctx), m);
         });
+        validateArgs(target, name, args);
         return bindFn(...args);
       };
       return desc;
@@ -31,17 +38,21 @@ function createRouteDecorator(type: HttpMethod) {
   };
 }
 
-/** 按装饰器声明的 source 从 ctx 取值；四类来源全覆盖，返回 any（取值动态） */
+/** 按装饰器声明的 source 从 ctx 取值；四类来源全覆盖，返回 any（取值动态）。
+ *  key 省略 = 整体取该来源的对象（对齐 Nest：@Param() / @Query() / @Headers()
+ *  不带 key 时返回整个参数表，供多参数路由一次取全或接 DTO 校验） */
 function resolveArg(m: ArgMeta, ctx: any): any {
   switch (m.source) {
     case "param":
-      return ctx.params?.[m.key ?? ""] ?? "";
+      return m.key ? (ctx.params?.[m.key] ?? "") : (ctx.params ?? {});
     case "query":
-      return ctx.query?.[m.key ?? ""] ?? "";
+      return m.key ? (ctx.query?.[m.key] ?? "") : (ctx.query ?? {});
     case "body":
       return m.key ? ctx.request?.body?.[m.key] : ctx.request?.body;
     case "headers":
-      return ctx.headers?.[(m.key ?? "").toLowerCase()] ?? "";
+      return m.key
+        ? (ctx.headers?.[(m.key ?? "").toLowerCase()] ?? "")
+        : (ctx.headers ?? {});
   }
 }
 

@@ -1,6 +1,6 @@
 # mini-nest
 
-从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用约 500 行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、路由装饰器、循环依赖检测。
+从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、路由装饰器、守卫与参数管道、循环依赖检测。
 
 ## 快速开始
 
@@ -29,11 +29,12 @@ curl -X POST http://localhost:3000/app/postTest \
 |--------|------|------|
 | `@Controller` / `@Controller('/users')` | 类 | 双形态：直接用或工厂用均可 |
 | `@Get/@Post/@Put/@Delete/@Patch` | 方法 | 登记路由（数组追加，多方法互不覆盖），并包装方法以解析参数 |
-| `@Param/@Query/@Body/@Headers` | 参数 | 声明式取值：从 `ctx.params / query / request.body / headers` 按参数位置注入 |
+| `@Param/@Query/@Body/@Headers` | 参数 | 声明式取值：从 `ctx.params / query / request.body / headers` 按参数位置注入；支持无 key 整体取值与第二参数挂管道 |
 | `@Injectable()` | 类 | 标记可注入（收集由 `design:paramtypes` 反射完成） |
 | `@Inject('TOKEN')` | 参数 | 按自定义 token 注入（string / symbol / class），优先于构造器类型反射 |
 | `@Module({...})` | 类 | IoC 登记边界：controllers + providers + imports + exports |
 | `@Global()` | 类 | 全局模块：豁免消费方 imports，向所有模块开放 exports |
+| `@UseGuards(...)` | 类/方法 | 准入守卫：类引用（走 DI 实例化）或实例双形态，顺序执行 + 短路拒绝 |
 
 运行时能力：
 
@@ -42,6 +43,9 @@ curl -X POST http://localhost:3000/app/postTest \
 - **启动两阶段**：先做模块完整性校验（exported ⊆ providers、转发模块 ∈ imports），再预计算各模块依赖名册
 - **token 注入**：`useValue` / `useFactory`（async + `inject` 依赖）/ `useClass` / `useExisting` 全形态，token 缺失启动即报错
 - **循环依赖检测**：`chain` 集合贯穿递归，报错带完整链条（`A → B → A`）
+- **请求生命周期拦截**：守卫链（启动期 DI 解析进路由表，请求期顺序短路）→ 参数位流水线（取值 → 管道转换 → DTO 校验，`HttpError` 按状态码响应）
+- **参数校验**：无 key 参数位接 DTO（body / query / param 三通道），`class-validator` + `class-transformer`（`plainToInstance` + whitelist），失败聚合文案抛 400
+- **参数管道**：`@Query("key", pipe)` / `@Query(pipe)`，转换先于校验；转换失败抛 400（转换即校验）
 - **健壮的失败诊断**：
   - 参数类型是 `Object`（interface / any / 联合类型编译产物）→ 明确报错
   - 参数类型是 `undefined`（模块循环 import 写坏元数据）→ 报错并给出修复建议
@@ -51,20 +55,30 @@ curl -X POST http://localhost:3000/app/postTest \
 ```
 src/
 ├── libs/nest/               # 框架本体
-│   ├── core/executor.ts     #   Nest 类：模块图登记 → 名册预计算 → 依赖注入 → 挂载 Koa
+│   ├── core/                #   按职责拆分：
+│   │   ├── executor.ts      #     Nest 类：模块图登记 → 名册预计算 → 物化 → 挂载编排
+│   │   ├── resolver.ts      #     运行时 DI 引擎（token 物化 + 类依赖解析 + 容器状态）
+│   │   ├── router.ts        #     HTTP 层（路由注册 / 守卫解析 / Koa 挂载 / 路径匹配）
+│   │   ├── validator.ts     #     参数校验（DTO 三通道 + HttpError）
+│   │   ├── pipes.ts         #     参数管道（applyPipes 纯函数）
+│   │   ├── metadata.ts      #     元数据读取与守卫（纯函数）
+│   │   ├── integrity.ts     #     模块铁律启动期校验
+│   │   └── roster.ts        #     exports 名册展开
+│   ├── aop/guards.ts        #   @UseGuards 守卫装饰器
 │   ├── ioc/                 #   container.ts（模块容器）、module.ts（登记边界 + @Global）
 │   ├── di/injectable.ts     #   @Injectable / @Inject
 │   ├── http/                #   controller.ts、route.ts、param.ts（Web 层装饰器）
 │   ├── types.ts             #   公共类型 + 元数据 key（METADATA_KEYS）
 │   └── index.ts             #   barrel 出口
-├── app.module.ts            # 根模块（useValue / useFactory / useClass 装配样本）
+├── app.module.ts            # 根模块（useValue / useFactory / useClass / 类 token 装配样本）
 ├── config.ts                # 应用配置（经 APP_CONFIG token 注入）
 ├── modules/                 # 演示业务模块
-│   ├── user/                #   user.module / user.service（模块隔离、re-export 样本）
+│   ├── user/                #   controller / service / dto（class-validator 校验）/ pipes（参数管道样本）
 │   ├── menu/                #   menu.module / menu.service
 │   ├── logger/              #   logger.module（@Global 全局依赖样本）+ 两个 service
+│   ├── guard/               #   ControllerGuard（守卫样本：类作 token + @Inject 注入）
 │   └── cache/               #   redis.providers（useFactory / useClass token 装配样本）
-├── tests/                   # node:test 用例（模块隔离 / global / token / 路由）
+├── tests/                   # node:test 用例（模块隔离 / global / token / 守卫 / 校验 / 管道）
 └── examples/                # 装饰器示例（01 → 07）
 ```
 
@@ -95,8 +109,12 @@ src/
 - token 体系完整化：`useFactory`（async factory + `inject` 依赖，启动期全图物化，消费期同步查表）/ `useClass`（实现类替换）/ `useExisting`（别名共享同一实例）
 - 类作 token：类可作 `provide` / `exports` / `@Inject` / 构造器参数类型（paramtype 即 token），铁律校验与可见性全链路打通
 - 跨模块 token 转发：token 形态提供者经 `exports` / `@Global` 开放，单例归属声明方容器
-- 路由：方法级装饰器、参数级取值、路径前缀、异步 handler、统一 500 兜底
-- 测试：node:test 覆盖模块隔离、global 单例、防环、token、路由全链路
+- 守卫：`@UseGuards` 类级/方法级叠加（全局语义留待 interceptor 阶段），类引用走 DI 解析、实例直用，请求期顺序执行 + 短路 403
+- 参数管道：参数位第二参挂 pipe（`@Query("key", pipe)` / `@Query(pipe)`），转换先于校验，转换失败抛 400
+- 参数校验：无 key 参数位接 DTO（body / query / param 三通道），`class-validator` + `class-transformer`，失败聚合文案抛 `HttpError(400)`
+- executor 按职责拆分：编排 / DI 引擎 / HTTP / 校验 / 管道 / 元数据 / 铁律 / 名册 八个模块
+- 路由：方法级装饰器、参数级取值、路径前缀、异步 handler、统一错误兜底（HttpError 状态码 + 500 兜底）
+- 测试：node:test 覆盖模块隔离、global 单例、防环、token、守卫、校验、管道全链路
 
 ### ⬜ 规划中
 
@@ -106,10 +124,9 @@ src/
 - [ ] 循环依赖解析：`forwardRef` 占位实例 + 延迟解引用（当前只做检测）
 - [ ] 作用域：请求级实例（request scope）、`@Optional()` 可选依赖
 - [ ] 生命周期钩子：`onModuleInit` / `onApplicationBootstrap` 等
-- [ ] AOP 体系：guards / interceptors / pipes / exception filters
+- [ ] AOP 补全：interceptors（环绕前后）/ exception filters（分类兜底），全局注册语义
 - [ ] 中间件管道、静态资源、响应序列化约定
 - [ ] 配置模块：ConfigModule + 环境变量加载与校验
-- [ ] 按职责拆分 executor（runtime / scanner / resolver）
 
 **服务端生态**
 
@@ -117,7 +134,7 @@ src/
 - [ ] 数据建模：migration 迁移管理、实体关系（一对一 / 一对多 / 多对多）
 - [ ] 缓存层：Redis 集成、缓存装饰器（@Cacheable）、缓存失效策略、分布式锁
 - [ ] 会话与认证：session / JWT 双方案、 RBAC 权限模型、接口鉴权守卫
-- [ ] 限流与安全：接口限流、防重放、输入校验管道（DTO + class-validator 模式）
+- [ ] 限流与安全：接口限流、防重放、请求签名
 - [ ] 日志体系：结构化日志、请求链路 traceId、日志分级与落盘
 - [ ] 可观测性：健康检查探针、metrics 指标暴露、慢查询监控
 - [ ] 异步任务：定时任务调度、消息队列对接、任务重试与死信处理

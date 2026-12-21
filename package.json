@@ -12,6 +12,8 @@
     "ex": "npm run build && node"
   },
   "dependencies": {
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
     "koa": "^2.16.4",
     "koa-bodyparser": "^4.4.1",
     "reflect-metadata": "^0.2.2",

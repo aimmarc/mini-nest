@@ -17,8 +17,18 @@ import {
   Inject,
   Controller,
   Get,
+  Post,
+  Body,
+  Param,
+  Query,
+  UseGuards,
+  CanActivate,
+  ExecutionContext,
+  HttpError,
   METADATA_KEYS,
 } from "../libs/nest";
+import { IsInt, IsNotEmpty, IsOptional, IsString, Min, ValidateIf } from "class-validator";
+import { Type } from "class-transformer";
 
 /** 启动一个测试用 Koa（随机端口）并在断言后关闭；等待 listening 事件避免请求早于绑定 */
 async function withServer(app: Koa, fn: (port: number) => Promise<void>) {
@@ -807,7 +817,7 @@ test("类作 token：useExisting 指向类 token（定义条目 provide）共享
   const nest = Nest.create(app);
   await nest.execute(Root);
 
-  const container = (nest as any).moduleContainers.get(Root);
+  const container = ((nest as any).resolver as any).moduleContainers.get(Root);
   assert.equal(container.get(Alias), "origin-value");
   assert.strictEqual(container.get(Alias), container.get(Origin));
 });
@@ -825,4 +835,431 @@ test("铁律①回归：导出未登记的类（类形态），启动即报", as
     () => Nest.create(app).execute(Root),
     /BadModule 导出了 Ghost，但它不在自身 providers 中/,
   );
+});
+
+// ── AOP：守卫（启动期 DI 解析 + 请求期短路织入）────────────────────────────
+
+test("guard：class 守卫走 DI 链路（依赖注入 + 单例复用），放行后 handler 执行", async () => {
+  const GUARD_DEP = "GUARD_DEP";
+  const seen: string[] = [];
+  let handlerRan = 0;
+
+  @Injectable()
+  class AllowGuard implements CanActivate {
+    constructor(@Inject(GUARD_DEP) readonly dep: string) {}
+    canActivate(context: ExecutionContext) {
+      seen.push(`${this.dep}:${context.handler}`);
+      return true;
+    }
+  }
+
+  @Injectable()
+  class Ctrl {
+    @UseGuards(AllowGuard)
+    @Get("/locked")
+    locked() {
+      handlerRan++;
+      return { ok: true };
+    }
+  }
+
+  @Module({
+    providers: [Ctrl, AllowGuard, { provide: GUARD_DEP, useValue: "dep-value" }],
+    controllers: [Ctrl],
+  })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+
+  // DI 链路：守卫经 resolveClassInstance 解析——依赖注入成功、模块容器单例
+  const [e1] = nest.registerRoutes([Ctrl], Root);
+  const [e2] = nest.registerRoutes([Ctrl], Root);
+  assert.ok(e1.guards[0] instanceof AllowGuard);
+  assert.equal((e1.guards[0] as AllowGuard).dep, "dep-value");
+  assert.strictEqual(e1.guards[0], e2.guards[0]);
+
+  // 请求期：守卫跑在 handler 之前，放行后正常返回
+  await withServer(app, async (port) => {
+    const res = await fetch(`http://localhost:${port}/locked`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: true });
+  });
+  assert.deepEqual(seen, ["dep-value:locked"]);
+  assert.equal(handlerRan, 1);
+});
+
+test("guard：拒绝短路返回 403（后续守卫与 handler 均不执行）+ 实例形态守卫", async () => {
+  let handlerRan = 0;
+
+  @Injectable()
+  class DenyGuard implements CanActivate {
+    canActivate() {
+      return false;
+    }
+  }
+
+  // 实例形态：直接传入现成实例（DI 依赖不解析，适合带配置参数的场景）
+  @Injectable()
+  class PingGuard implements CanActivate {
+    ran = 0;
+    canActivate() {
+      this.ran++;
+      return true;
+    }
+  }
+  const ping = new PingGuard();
+
+  @Injectable()
+  class Ctrl {
+    // 单装饰器多守卫：书写顺序即执行顺序（Deny 在前）
+    @UseGuards(DenyGuard, ping)
+    @Get("/locked")
+    locked() {
+      handlerRan++;
+      return {};
+    }
+  }
+
+  @Module({ providers: [Ctrl, DenyGuard], controllers: [Ctrl] })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+
+  const [entry] = nest.registerRoutes([Ctrl], Root);
+  assert.equal(entry.guards.length, 2); // class 与实例混排合并
+  assert.ok(entry.guards[1] === ping); // 实例形态原样使用
+
+  await withServer(app, async (port) => {
+    const res = await fetch(`http://localhost:${port}/locked`);
+    assert.equal(res.status, 403);
+    assert.deepEqual(await res.json(), { code: 403, message: "禁止访问" });
+  });
+  assert.equal(ping.ran, 0); // 短路：Deny 之后的守卫没跑
+  assert.equal(handlerRan, 0); // handler 没执行
+});
+
+test("guard：类级与方法级叠加，类级在前方法级在后；类级须登记 providers", async () => {
+  const order: string[] = [];
+
+  @Injectable()
+  class ClassGuard implements CanActivate {
+    canActivate() {
+      order.push("class");
+      return true;
+    }
+  }
+  @Injectable()
+  class MethodGuard implements CanActivate {
+    canActivate() {
+      order.push("method");
+      return true;
+    }
+  }
+
+  @Injectable()
+  class Ctrl {
+    @UseGuards(MethodGuard)
+    @Get("/pass")
+    pass() {
+      return { ok: true };
+    }
+  }
+
+  @Controller("/admin") // 加前缀避免与 Ctrl 的 /pass 路由撞车（分发命中第一条）
+  @UseGuards(ClassGuard)
+  class GuardedCtrl {
+    @Get("/pass")
+    pass() {
+      return { ok: true };
+    }
+  }
+
+  @Module({
+    providers: [Ctrl, GuardedCtrl, ClassGuard, MethodGuard],
+    controllers: [Ctrl, GuardedCtrl],
+  })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+
+  const entries = nest.registerRoutes([Ctrl, GuardedCtrl], Root);
+  assert.equal(entries[0].guards.length, 1); // 仅方法级
+  assert.equal(entries[1].guards.length, 1); // 仅类级
+
+  await withServer(app, async (port) => {
+    await fetch(`http://localhost:${port}/pass`);
+    await fetch(`http://localhost:${port}/admin/pass`);
+  });
+  assert.deepEqual(order, ["method", "class"]);
+});
+
+// ── 请求体校验（validateBody：ArgMeta 定位 body 位 + plainToInstance + 400 抛出）──
+
+test("body 校验：DTO 字段非法 → 400，提示聚合各 constraints 文案", async () => {
+  class LoginDto {
+    @IsNotEmpty({ message: "phoneNumber 不能为空" })
+    @IsString()
+    phoneNumber!: string;
+  }
+
+  @Controller("/v")
+  class ValidatedCtrl {
+    @Post("/login")
+    login(@Body() body: LoginDto) {
+      return { ok: true };
+    }
+  }
+  @Module({ controllers: [ValidatedCtrl] })
+  class Root {}
+
+  const app = new Koa();
+  await Nest.create(app).execute(Root);
+  await withServer(app, async (port) => {
+    const res = await fetch(`http://localhost:${port}/v/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phoneNumber: "" }),
+    });
+    assert.equal(res.status, 400);
+    const json: any = await res.json();
+    assert.equal(json.code, 400);
+    assert.match(json.message, /phoneNumber 不能为空/);
+  });
+});
+
+test("body 校验：合法 body → 200 放行（@ValidateIf 二选一语义）", async () => {
+  class LoginDto {
+    @IsNotEmpty()
+    @IsString()
+    phoneNumber!: string;
+    @ValidateIf((o: LoginDto) => !o.validCode)
+    @IsString()
+    @IsNotEmpty()
+    password?: string;
+    @ValidateIf((o: LoginDto) => !o.password)
+    @IsString()
+    @IsNotEmpty()
+    validCode?: string;
+  }
+
+  @Controller("/v")
+  class ValidatedCtrl {
+    @Post("/login")
+    login(@Body() body: LoginDto) {
+      return { ok: true };
+    }
+  }
+  @Module({ controllers: [ValidatedCtrl] })
+  class Root {}
+
+  const app = new Koa();
+  await Nest.create(app).execute(Root);
+  await withServer(app, async (port) => {
+    // password / validCode 二选一：只给 validCode 应放行
+    const res = await fetch(`http://localhost:${port}/v/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phoneNumber: "13800138000", validCode: "8888" }),
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: true });
+  });
+});
+
+test("body 校验：password 与 validCode 双缺 → 400", async () => {
+  class LoginDto {
+    @IsNotEmpty()
+    @IsString()
+    phoneNumber!: string;
+    @ValidateIf((o: LoginDto) => !o.validCode)
+    @IsString()
+    @IsNotEmpty()
+    password?: string;
+    @ValidateIf((o: LoginDto) => !o.password)
+    @IsString()
+    @IsNotEmpty()
+    validCode?: string;
+  }
+
+  @Controller("/v")
+  class ValidatedCtrl {
+    @Post("/login")
+    login(@Body() body: LoginDto) {
+      return { ok: true };
+    }
+  }
+  @Module({ controllers: [ValidatedCtrl] })
+  class Root {}
+
+  const app = new Koa();
+  await Nest.create(app).execute(Root);
+  await withServer(app, async (port) => {
+    const res = await fetch(`http://localhost:${port}/v/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phoneNumber: "13800138000" }),
+    });
+    assert.equal(res.status, 400);
+    const json: any = await res.json();
+    // 两个字段的双缺都会报，文案聚合后同时出现
+    assert.match(json.message, /password/);
+    assert.match(json.message, /validCode/);
+  });
+});
+
+test("参数装饰器无 key 形态：@Param() / @Query() 取整体对象（对齐 Nest）", async () => {
+  @Controller("/a")
+  class AllArgsCtrl {
+    @Get("/items/:cat/:id")
+    items(
+      @Param() params: Record<string, string>,
+      @Query() query: Record<string, string>,
+    ) {
+      return { params, query };
+    }
+  }
+  @Module({ controllers: [AllArgsCtrl] })
+  class Root {}
+
+  const app = new Koa();
+  await Nest.create(app).execute(Root);
+  await withServer(app, async (port) => {
+    const res = await fetch(
+      `http://localhost:${port}/a/items/books/42?page=2&tag=x`,
+    );
+    assert.equal(res.status, 200);
+    const json: any = await res.json();
+    assert.deepEqual(json.params, { cat: "books", id: "42" });
+    assert.deepEqual(json.query, { page: "2", tag: "x" });
+  });
+});
+
+test("参数统一校验：QueryDto @Type 转换生效，ParamDto 拦截非法路径参数", async () => {
+  class PageDto {
+    @IsOptional()
+    @Type(() => Number)
+    @IsInt()
+    @Min(1)
+    page?: number;
+  }
+  class ParamDto {
+    @Type(() => Number)
+    @IsInt()
+    id!: number;
+  }
+
+  @Controller("/m")
+  class MergedCtrl {
+    @Get("/items/:id")
+    items(@Param() p: ParamDto, @Query() q: PageDto) {
+      return { ok: true };
+    }
+  }
+  @Module({ controllers: [MergedCtrl] })
+  class Root {}
+
+  const app = new Koa();
+  await Nest.create(app).execute(Root);
+  await withServer(app, async (port) => {
+    // 合法：param "3" 转 3 通过，query 缺 page 走 @IsOptional 放行
+    const ok = await fetch(`http://localhost:${port}/m/items/3`);
+    assert.equal(ok.status, 200);
+
+    // param 非法："abc" 转 Number 后 NaN，@IsInt 拦截 → 400
+    const badParam = await fetch(`http://localhost:${port}/m/items/abc`);
+    assert.equal(badParam.status, 400);
+    const badParamJson: any = await badParam.json();
+    assert.match(badParamJson.message, /id/);
+
+    // query 非法：page=0 转 0 后 @Min(1) 拦截 → 400
+    const badQuery = await fetch(`http://localhost:${port}/m/items/3?page=0`);
+    assert.equal(badQuery.status, 400);
+    const badQueryJson: any = await badQuery.json();
+    assert.match(badQueryJson.message, /page/);
+  });
+});
+
+// ── 参数级管道（转换先于校验：resolveArg → applyPipes → validateArgs）──
+
+test("参数级 pipe：keyed 位转换生效 handler 收到 number，非法输入 400", async () => {
+  class ToNumPipe {
+    transform(v: any) {
+      const n = Number(v);
+      if (Number.isNaN(n)) throw new HttpError(400, `非法数字：${v}`);
+      return n;
+    }
+  }
+
+  @Controller("/pv")
+  class PipeCtrl {
+    @Get("/item")
+    item(@Query("id", new ToNumPipe()) id: number) {
+      return { type: typeof id, id };
+    }
+  }
+  @Module({ controllers: [PipeCtrl] })
+  class Root {}
+
+  const app = new Koa();
+  await Nest.create(app).execute(Root);
+  await withServer(app, async (port) => {
+    // 合法："2" 经管道转 2，handler 收到 number
+    const ok = await fetch(`http://localhost:${port}/pv/item?id=2`);
+    assert.equal(ok.status, 200);
+    const okJson: any = await ok.json();
+    assert.equal(okJson.type, "number");
+    assert.equal(okJson.id, 2);
+
+    // 非法："abc" 管道抛 HttpError(400)，落分发循环 catch
+    const bad = await fetch(`http://localhost:${port}/pv/item?id=abc`);
+    assert.equal(bad.status, 400);
+    const badJson: any = await bad.json();
+    assert.match(badJson.message, /非法数字/);
+  });
+});
+
+test("转换先于校验：无 key DTO 位的管道先跑，校验基于转换后的值", async () => {
+  class PageDto {
+    @IsInt()
+    @Min(1)
+    page!: number;
+  }
+  // 整体归一管道：把 query 里的 page 字符串转 number（等价于 DTO @Type 的职责）
+  class NormalizePipe {
+    transform(q: any) {
+      return { ...q, page: Number(q.page) };
+    }
+  }
+
+  @Controller("/pv")
+  class PipeValidCtrl {
+    @Get("/list")
+    list(@Query(new NormalizePipe()) q: PageDto) {
+      return { ok: true, page: q.page };
+    }
+  }
+  @Module({ controllers: [PipeValidCtrl] })
+  class Root {}
+
+  const app = new Koa();
+  await Nest.create(app).execute(Root);
+  await withServer(app, async (port) => {
+    // page=3 原始值是 "3"（string），若校验先于管道会误拦；
+    // 实际顺序管道先转 3 → @IsInt 通过 → 200，证明校验吃的是转换后的值
+    const ok = await fetch(`http://localhost:${port}/pv/list?page=3`);
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { ok: true, page: 3 });
+
+    // 转换后仍非法（NaN）：校验照样拦 → 400，证明校验没有因为管道而被跳过
+    const bad = await fetch(`http://localhost:${port}/pv/list?page=abc`);
+    assert.equal(bad.status, 400);
+    const badJson: any = await bad.json();
+    assert.match(badJson.message, /page/);
+  });
 });

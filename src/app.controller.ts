@@ -7,13 +7,24 @@
  *   POST /app/postTest      @Body 取单字段
  */
 import { AppService } from "./app.service";
-import { Body, Controller, Get, Inject, Param, Post, Query } from "./libs/nest";
+import {
+  Body,
+  Controller,
+  Get,
+  Inject,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from "./libs/nest";
 import { TestClassToken } from "./modules/cache/redis.providers";
+import { ControllerGuard } from "./modules/guard/guard.providers";
 import { ConfigToken } from "./modules/logger/logger.module";
 import { LoggerService } from "./modules/logger/logger.service";
 import { MenuService } from "./modules/menu/menu.service";
 
 @Controller
+@UseGuards(ControllerGuard)
 class AppController {
   constructor(
     /** 构造器注入：依赖由 resolveDependencies 按 design:paramtypes 自动解析 */

@@ -13,10 +13,12 @@ import { LoggerModule } from "./modules/logger/logger.module";
 import config from "./config";
 import { RedisCacheRepo, RedisInitFake, TestClassToken } from "./modules/cache/redis.providers";
 import { LoggerService } from "./modules/logger/logger.service";
+import { ControllerGuard } from "./modules/guard/guard.providers";
 @Module({
   controllers: [AppController],
   providers: [
     AppService,
+    ControllerGuard,
     {
       provide: "test_value",
       useValue: "123",
