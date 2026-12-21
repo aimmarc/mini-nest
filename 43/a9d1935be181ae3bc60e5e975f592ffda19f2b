@@ -1,0 +1,67 @@
+src/modules/guard/guard.providers.ts
+  h_cf3d1ed8e2b93c 1-15
+src/modules/user/user.pipes.ts
+  h_cf3d1ed8e2b93c 1-8
+  h_cf3d1ed8e2b93c 9-12
+src/libs/nest/index.ts
+  h_cf3d1ed8e2b93c 20,25
+  h_cf3d1ed8e2b93c 21-24
+src/libs/nest/core/validator.ts
+  h_cf3d1ed8e2b93c 1-50
+  h_cf3d1ed8e2b93c 51-69
+src/libs/nest/types.ts
+  h_cf3d1ed8e2b93c 1-2,32-33,54,140,142-160
+src/libs/nest/core/pipes.ts
+  h_cf3d1ed8e2b93c 1-8
+src/app.controller.ts
+  h_cf3d1ed8e2b93c 17-18,21,27
+  h_cf3d1ed8e2b93c 10-16,19
+src/modules/user/user.dto.ts
+  h_cf3d1ed8e2b93c 1-27
+src/modules/user/user.controller.ts
+  h_cf3d1ed8e2b93c 1-31
+src/libs/nest/http/param.ts
+  h_cf3d1ed8e2b93c 1,8
+  h_cf3d1ed8e2b93c 9-13,15-19,24-25
+src/libs/nest/http/route.ts
+  h_cf3d1ed8e2b93c 1-2,31,41-42,53-54
+  h_cf3d1ed8e2b93c 20-24,27-28,33,43,47,49,55
+src/modules/user/user.module.ts
+  h_cf3d1ed8e2b93c 3,8
+src/libs/nest/core/executor.ts
+  h_cf3d1ed8e2b93c 124
+  h_cf3d1ed8e2b93c 9-13,16,18-24,28-29,50,53,56,73,111,121-123,125-127,129-154,157,160-162,168,171-173,175-176
+src/libs/nest/core/router.ts
+  h_cf3d1ed8e2b93c 1-171
+README.md
+  h_cf3d1ed8e2b93c 3,32,37,46-48,58-67,73,76,79,81,112-117,127,137
+package-lock.json
+  h_cf3d1ed8e2b93c 11-12,210-215,280-296,772-777,1144-1152
+package.json
+  h_cf3d1ed8e2b93c 15-16
+src/app.module.ts
+  h_cf3d1ed8e2b93c 16,21
+src/libs/nest/aop/guards.ts
+  h_cf3d1ed8e2b93c 1-50
+src/libs/nest/core/integrity.ts
+  h_cf3d1ed8e2b93c 1-48
+src/libs/nest/core/metadata.ts
+  h_cf3d1ed8e2b93c 1-83
+src/libs/nest/core/resolver.ts
+  h_cf3d1ed8e2b93c 1-410
+src/libs/nest/core/roster.ts
+  h_cf3d1ed8e2b93c 1-31
+src/tests/nest.test.ts
+  h_cf3d1ed8e2b93c 20-27,30-31,820,839-1265
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "43a9d1935be181ae3bc60e5e975f592ffda19f2b",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
