@@ -5,6 +5,7 @@ import {
   ProviderDefinition,
   METADATA_KEYS,
   Token,
+  MiniNestModule,
 } from "../types";
 import { Resolver } from "./resolver";
 import { assertModuleIntegrity } from "./integrity";
@@ -18,6 +19,7 @@ import {
   readProviders,
 } from "./metadata";
 import { mountRoutes, registerRoutes } from "./router";
+import { MiddlewareConsumerImpl, MiddlewareBucket } from "./middleware";
 
 /**
  * Nest 执行器：启动期编排者。
@@ -53,6 +55,8 @@ export class Nest {
     // 阶段三：全图 token 定义物化（先 useFactory 后 useClass）
     await this.prepareFactories(modules);
 
+    const { localMiddleware, globalMiddleware } =
+      this.collectMiddleware(modules);
     // 阶段四：路由注册 + 挂载（HTTP 层）
     const routes = modules
       .map((module) =>
@@ -60,10 +64,55 @@ export class Nest {
           readList(module, METADATA_KEYS.controllers),
           module,
           this.resolver,
+          {
+            local: localMiddleware.get(module) ?? [],
+            global: globalMiddleware,
+          },
         ),
       )
       .flat();
     mountRoutes(this.app, routes);
+  }
+
+  /**
+   * 阶段 3.5：中间件登记收集。
+   * 逐模块调用 configure(consumer)——consumer 是纯记录器，此处零实例化；
+   * isGlobal 分桶时登记记录连同声明模块（owner）一起入桶：
+   * 类中间件物化时需要 owner 的容器与名册作为 DI 语境。
+   */
+  private collectMiddleware(modules: Constructor<any>[]) {
+    const localMiddleware = new Map<Constructor<any>, MiddlewareBucket[]>();
+    const globalMiddleware: MiddlewareBucket[] = [];
+
+    for (const module of modules) {
+      const configure = (module.prototype as MiniNestModule)?.configure;
+      if (typeof configure !== "function") continue;
+
+      const consumer = new MiddlewareConsumerImpl();
+      configure.call(module, consumer);
+      // 死记录 fail-fast：apply 后没调 forRoutes 的登记永远匹配不到，启动即报
+      for (const reg of consumer.registrations) {
+        if (reg.routes.length === 0) {
+          throw new Error(
+            `模块 ${module.name} 的 configure() 中有一条中间件登记缺少 forRoutes（apply 后必须调用 forRoutes 声明生效范围）`,
+          );
+        }
+      }
+      const buckets = consumer.registrations.map((registration) => ({
+        registration,
+        owner: module,
+      }));
+      if (isGlobal(module)) {
+        globalMiddleware.push(...buckets); // 全站桶
+      } else {
+        localMiddleware.set(module, buckets); // 本模块桶
+      }
+    }
+
+    return {
+      globalMiddleware,
+      localMiddleware,
+    };
   }
 
   /**
@@ -192,7 +241,10 @@ export class Nest {
     controllers: Constructor<any>[],
     module: Constructor<any>,
   ): ReturnType<typeof registerRoutes> {
-    return registerRoutes(controllers, module, this.resolver);
+    return registerRoutes(controllers, module, this.resolver, {
+      local: [],
+      global: [],
+    });
   }
 
   static create(app: Koa) {

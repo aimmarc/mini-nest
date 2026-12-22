@@ -1,6 +1,6 @@
 # mini-nest
 
-从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、动态模块、配置体系、路由装饰器、守卫与参数管道、循环依赖检测。
+从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、动态模块、配置体系、路由装饰器、守卫与参数管道、类中间件、循环依赖检测。
 
 ## 快速开始
 
@@ -19,6 +19,11 @@ curl http://localhost:3000/health
 curl "http://localhost:3000/app/test/张三?id=42"      # @Param + @Query
 curl -X POST http://localhost:3000/app/postTest \
      -H "content-type: application/json" -d '{"id":"77"}'   # @Body
+
+# CORS：预检请求由中间件就地 204 应答
+curl -X OPTIONS http://localhost:3000/app/postTest \
+     -H "Origin: http://localhost:5173" \
+     -H "Access-Control-Request-Method: POST" -i
 ```
 
 > ⚠️ `emitDecoratorMetadata` 只有 `tsc` 支持（esbuild / tsx 均不支持），所以本项目用 `tsc` 编译后运行，不要换打包器。
@@ -35,6 +40,7 @@ curl -X POST http://localhost:3000/app/postTest \
 | `@Module({...})` | 类 | IoC 登记边界：controllers + providers + imports + exports |
 | `@Global()` | 类 | 全局模块：豁免消费方 imports，向所有模块开放 exports |
 | `@UseGuards(...)` | 类/方法 | 准入守卫：类引用（走 DI 实例化）或实例双形态，顺序执行 + 短路拒绝 |
+| `MiniNestModule.configure` | 模块类方法 | 中间件登记入口：`consumer.apply(...).exclude(...).forRoutes(...)` 链式声明 |
 
 运行时能力：
 
@@ -43,6 +49,7 @@ curl -X POST http://localhost:3000/app/postTest \
 - **启动两阶段**：先做模块完整性校验（exported ⊆ providers、转发模块 ∈ imports），再预计算各模块依赖名册
 - **token 注入**：`useValue` / `useFactory`（async + `inject` 依赖）/ `useClass` / `useExisting` 全形态，token 缺失启动即报错
 - **动态模块**：`forRoot` 等静态工厂产出 `DynamicModule` 对象，启动图扫描在边界做结构判别与归一化（providers / imports / exports 追加合并、`global` 动态标记与 `@Global` 同链路），下游名册 / 物化 / 路由管线零感知
+- **类中间件**：模块类 `configure(consumer)` 链式登记（`apply / exclude / forRoutes`），作用域跟随登记模块、`@Global` 模块全站生效；类中间件与守卫同一 DI 链路物化（单例 + 可见性校验），请求期顺序：**中间件 → 守卫 → 管道/DTO → handler**；中间件可终结响应短路（CORS 预检 204 即靠此语义），预检请求借道同路径路由进中间件
 - **配置模块**：`ConfigModule.forRoot` + `ConfigService`——dotenv 加载 `.env`（先命中先用，环境变量不覆盖已有）、`registerAs` 命名空间折叠、点路径 `get`、进程内缓存；`isGlobal: true` 全局可注入
 - **数据库接入（Prisma）**：`DBModule.forRootAsync` 的 useFactory 注入 ConfigService 取值，经 driver adapter（`@prisma/adapter-mariadb`）构造 `PrismaClient` 单例——Prisma 7 无内置引擎，连接参数与池策略全部走 adapter；`$queryRaw` 作复杂 SQL 逃生舱
 - **循环依赖检测**：`chain` 集合贯穿递归，报错带完整链条（`A → B → A`）
@@ -61,7 +68,8 @@ src/
 │   ├── core/                #   按职责拆分：
 │   │   ├── executor.ts      #     Nest 类：模块图登记 → 名册预计算 → 物化 → 挂载编排
 │   │   ├── resolver.ts      #     运行时 DI 引擎（token 物化 + 类依赖解析 + 容器状态）
-│   │   ├── router.ts        #     HTTP 层（路由注册 / 守卫解析 / Koa 挂载 / 路径匹配）
+│   │   ├── router.ts        #     HTTP 层（路由注册 / 守卫解析 / Koa 挂载 / 路径匹配 / 中间件请求期链）
+│   │   ├── middleware.ts    #     中间件收集器（链式 consumer）+ 路由匹配 + DI 物化
 │   │   ├── validator.ts     #     参数校验（DTO 三通道 + HttpError）
 │   │   ├── pipes.ts         #     参数管道（applyPipes 纯函数）
 │   │   ├── metadata.ts      #     元数据读取与守卫（纯函数）
@@ -77,6 +85,7 @@ src/
 ├── app.module.ts            # 根模块（useValue / useFactory / useClass / 类 token / 动态模块装配样本）
 ├── config.ts                # 应用配置（经 APP_CONFIG token 注入）
 ├── config/                  # mysql.config.ts（registerAs 命名空间声明样本）
+├── middleware/              # cors.middleware.ts（类中间件样本：预检 204 短路 + 简单请求回显 Origin）
 ├── prisma/                  # schema.prisma（数据模型唯一声明源：model User ← db pull 内省 + @map 命名映射）
 ├── prisma7.config.ts        # Prisma 7 CLI 配置（datasource url 读 DATABASE_URL）
 ├── modules/                 # 演示业务模块
@@ -125,6 +134,7 @@ src/
 - executor 按职责拆分：编排 / DI 引擎 / HTTP / 校验 / 管道 / 元数据 / 铁律 / 名册 八个模块
 - 动态模块：`forRoot` 工厂 + `DynamicModule` 对象条目（`module` 必填字段作运行期结构判据），scan 边界归一化合并进模块类元数据，`global` 动态标记复用 `@Global` 豁免链路
 - 配置模块：`ConfigModule.forRoot`（`isGlobal` / `envFilePath` / `cache` / `load`）+ `ConfigService`（dotenv 来源折叠：文件进 store、写回 process.env 不覆盖已有；`registerAs` 命名空间；点路径下钻 `get`）——首个长在 DynamicModule 机制上的生态能力包
+- 中间件：模块类 `configure(consumer)` 链式登记（`apply / exclude / forRoutes`，状态机式 builder——`apply` 降级返回使 `apply(A).apply(B)` 编译报错）；路由匹配 `method + 前缀路径`双轴、`*` 全站通配；类中间件经 DI 物化（与守卫同链路，单例 + 可见性校验），函数式中间件直接调用；请求期顺序 `中间件 → 守卫 → 管道 → handler`，中间件终结响应即短路；CORS 样本覆盖预检 204（`Allow-Headers` 按申请回显、`Max-Age` 86400）与简单请求 Origin 回显
 - ORM 接入（Prisma 7）：`db pull` 内省存量库生成 schema → `generate` 产出类型化 client；`DBModule.forRootAsync` 工厂经 driver adapter 构造 `PrismaClient` 单例（adapter 参数来自 ConfigService）；Repository 层 `create / findMany / count / findUnique / $queryRaw` 全类型推导；CRUD 演示端点真库冒烟通过（BigInt 序列化等驱动差异已处理）
 - 路由：方法级装饰器、参数级取值、路径前缀、异步 handler、统一错误兜底（HttpError 状态码 + 500 兜底）
 - 测试：node:test 覆盖模块隔离、global 单例、防环、token、守卫、校验、管道全链路
@@ -138,7 +148,7 @@ src/
 - [ ] 作用域：请求级实例（request scope）、`@Optional()` 可选依赖
 - [ ] 生命周期钩子：`onModuleInit` / `onApplicationBootstrap` 等
 - [ ] AOP 补全：interceptors（环绕前后）/ exception filters（分类兜底），全局注册语义
-- [ ] 中间件管道、静态资源、响应序列化约定
+- [ ] 静态资源、响应序列化约定
 
 **服务端生态**
 

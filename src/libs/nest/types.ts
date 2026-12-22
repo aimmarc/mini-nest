@@ -1,4 +1,5 @@
 import { Context } from "koa";
+import { IncomingMessage, ServerResponse } from "node:http";
 
 /**
  * 公共类型模块 —— 项目内所有类型与元数据 key 集中在这里
@@ -31,6 +32,8 @@ export interface RouteEntry {
   url: string;
   /** 启动期解析好的守卫实例链（类级在前、方法级在后；顺序即执行顺序） */
   guards: CanActivate[];
+  /** 启动期匹配 + 物化好的中间件调用链，先于守卫执行（中间件 → 守卫 → 管道 → handler） */
+  middleware: MiddlewareHandler[];
 }
 
 // ── 参数装饰器 ──────────────────────────────────────────────
@@ -175,4 +178,66 @@ export interface DynamicModule extends ModuleMetadataType {
 export interface ConfigFactory {
   provide: string;
   useFactory: () => Record<string, any>;
+}
+
+// ── 中间件 ──────────────────────────────────────────────────
+
+/** 中间件可匹配的 HTTP 方法（比路由多一个 ALL 通配） */
+export type MiddlewareHttpMethod = HttpMethod | "ALL";
+
+/** 中间件的路由匹配单元（consumer 收集期由 string 归一化而来） */
+export interface MiddlewareRouteInfo {
+  path: string;
+  method?: MiddlewareHttpMethod;
+}
+
+/** forRoutes / exclude 可接受的形态：裸路径字符串或完整匹配对象 */
+export type MiddlewareRoute = string | MiddlewareRouteInfo;
+
+/** 中间件形态：类引用（装配期经 DI 物化）或普通函数（直接调用，不走 DI） */
+export type MiddlewareRef =
+  | Constructor<any>
+  | ((req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) => void);
+
+/** 路由层对已物化中间件的统一调用约定：next(err) 报错即短路进异常兜底 */
+export type MiddlewareHandler = (
+  ctx: Context,
+  next: (err?: unknown) => void,
+) => void;
+
+/** 一条登记记录：configure() 里一次 apply() 链的最终产物，供路由装配期匹配消费 */
+export interface MiddlewareRegistration {
+  /** 本次登记的中间件（顺序即执行顺序） */
+  middleware: MiddlewareRef[];
+  /** 排除的路由（命中即跳过） */
+  excluded: MiddlewareRouteInfo[];
+  /** 生效的路由范围 */
+  routes: MiddlewareRouteInfo[];
+}
+
+/**
+ * 链式调用的两个相位（状态机式 builder）：
+ * apply() 降级返回 MiddlewareConfigurator —— 故意不用 this，让 apply(A).apply(B) 编译报错；
+ * forRoutes() 是终点，返回 MiddlewareConsumer —— 支持一段注册无缝接下一段。
+ */
+export interface MiddlewareConsumer {
+  apply(...middleware: MiddlewareRef[]): MiddlewareConfigurator;
+}
+
+export interface MiddlewareConfigurator {
+  exclude(...routes: MiddlewareRoute[]): MiddlewareConfigurator;
+  forRoutes(...routes: MiddlewareRoute[]): MiddlewareConsumer;
+}
+
+export interface MiniNestModule {
+  configure?: (consumer: MiddlewareConsumer) => void;
+}
+
+export interface MiniNestMiddleware {
+  /** 与真 Nest 同签名；res 用于设置响应头（CORS 等）。必须调用 next() 放行 */
+  use: (
+    req: IncomingMessage,
+    res: ServerResponse,
+    next: (err?: unknown) => void,
+  ) => void;
 }

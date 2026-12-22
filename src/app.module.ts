@@ -6,7 +6,12 @@
  * 不校验 providers 名册（v1 现状，后续迭代可加校验）。
  */
 import AppController from "./app.controller";
-import { ConfigModule, Module } from "./libs/nest";
+import {
+  ConfigModule,
+  MiddlewareConsumer,
+  MiniNestModule,
+  Module,
+} from "./libs/nest";
 import { AppService } from "./app.service";
 import { UserModule } from "./modules/user/user.module";
 import { LoggerModule } from "./modules/logger/logger.module";
@@ -20,11 +25,14 @@ import { LoggerService } from "./modules/logger/logger.service";
 import { ControllerGuard } from "./modules/guard/guard.providers";
 import mysqlConfig from "./config/mysql.config";
 import { DBModule } from "./modules/database/db.module";
+import { CorsMiddleware } from "./middleware/cors.middleware";
+
 @Module({
   controllers: [AppController],
   providers: [
     AppService,
     ControllerGuard,
+    CorsMiddleware,
     {
       provide: "test_value",
       useValue: "123",
@@ -61,4 +69,10 @@ import { DBModule } from "./modules/database/db.module";
     DBModule.forRootAsync(),
   ],
 })
-export class AppModule {}
+export class AppModule implements MiniNestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply(CorsMiddleware) // 传类引用，不是实例 → 走 DI
+      .forRoutes("*"); // CORS 必须全站覆盖：* 归一化为根路径，前缀匹配覆盖所有路由
+  }
+}
