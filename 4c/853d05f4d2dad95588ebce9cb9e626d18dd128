@@ -1,0 +1,31 @@
+src/libs/nest/types.ts
+  h_cf3d1ed8e2b93c 37,208,254-256
+  h_cf3d1ed8e2b93c 38,146,164-166,206-207,209-210,257-258
+src/app.module.ts
+  h_cf3d1ed8e2b93c 29,37
+src/modules/interceptor/transform.interceptor.ts
+  h_cf3d1ed8e2b93c 1-23
+  h_cf3d1ed8e2b93c 24-25
+src/libs/nest/core/router.ts
+  h_cf3d1ed8e2b93c 7,10,88-118,142,165-179,219-238,241-253,261,266,306-311
+  h_cf3d1ed8e2b93c 136,239-240
+src/app.controller.ts
+  h_cf3d1ed8e2b93c 23,30,46-56
+  h_cf3d1ed8e2b93c 19
+src/libs/nest/aop/interceptor.ts
+  h_cf3d1ed8e2b93c 1-17
+  h_cf3d1ed8e2b93c 18-51
+src/libs/nest/index.ts
+  h_cf3d1ed8e2b93c 26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4c853d05f4d2dad95588ebce9cb9e626d18dd128",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
