@@ -34,6 +34,8 @@ export interface RouteEntry {
   guards: CanActivate[];
   /** 启动期匹配 + 物化好的中间件调用链，先于守卫执行（中间件 → 守卫 → 管道 → handler） */
   middleware: MiddlewareHandler[];
+  /** 启动期解析好的拦截器实例链（类级在前、方法级在后；数组顺序 = 洋葱从外到内） */
+  interceptors: MiniNestInterceptor[];
 }
 
 // ── 参数装饰器 ──────────────────────────────────────────────
@@ -141,6 +143,7 @@ export const METADATA_KEYS = {
   /** tsc emitDecoratorMetadata 自动写入的构造器参数类型 */
   paramtypes: "design:paramtypes",
   guards: "__guards__",
+  interceptors: "__interceptors__",
 } as const;
 
 export interface CanActivate {
@@ -157,6 +160,9 @@ export interface ExecutionContext {
 
 /** UseGuards 可接受的守卫形态：类引用（启动期经 DI 实例化）或现成实例 */
 export type GuardRef = Constructor<CanActivate> | CanActivate;
+
+/** UseInterceptors 可接受的拦截器形态：类引用（启动期经 DI 实例化）或现成实例 */
+export type InterceptorRef = Constructor<MiniNestInterceptor> | MiniNestInterceptor;
 
 export interface PipeTransform {
   transform: (value: any) => any;
@@ -197,7 +203,11 @@ export type MiddlewareRoute = string | MiddlewareRouteInfo;
 /** 中间件形态：类引用（装配期经 DI 物化）或普通函数（直接调用，不走 DI） */
 export type MiddlewareRef =
   | Constructor<any>
-  | ((req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) => void);
+  | ((
+      req: IncomingMessage,
+      res: ServerResponse,
+      next: (err?: unknown) => void,
+    ) => void);
 
 /** 路由层对已物化中间件的统一调用约定：next(err) 报错即短路进异常兜底 */
 export type MiddlewareHandler = (
@@ -240,4 +250,9 @@ export interface MiniNestMiddleware {
     res: ServerResponse,
     next: (err?: unknown) => void,
   ) => void;
+}
+
+// 拦截器接口（目标 API）：intercept(ctx, next) —— next 返回下游结果的 Promise
+export interface MiniNestInterceptor {
+  intercept(ctx: Context, next: () => Promise<any>): Promise<any>;
 }

@@ -4,8 +4,10 @@ import {
   CanActivate,
   Constructor,
   GuardRef,
+  InterceptorRef,
   MiddlewareHandler,
   MiddlewareRegistration,
+  MiniNestInterceptor,
   ModuleRosters,
   RouteEntry,
   RouteInfo,
@@ -84,6 +86,37 @@ function resolveGuards(
 }
 
 /**
+ * 拦截器链解析（启动期一次性）：类级在前、方法级在后，数组顺序 = 洋葱从外到内。
+ * 与守卫完全同一套 DI 链路：类引用走 resolveClassInstance（可见性校验 + 注入 + 单例缓存），
+ * 实例形态直接使用。
+ */
+function resolveInterceptors(
+  controller: Constructor<any>,
+  routeInfo: RouteInfo,
+  module: Constructor<any>,
+  resolver: Resolver,
+  rosters: ModuleRosters,
+  classInterceptors: InterceptorRef[],
+): MiniNestInterceptor[] {
+  const methodInterceptors =
+    (Reflect.getMetadata(
+      METADATA_KEYS.interceptors,
+      controller.prototype,
+      routeInfo.name,
+    ) as InterceptorRef[] | undefined) ?? [];
+  return [...classInterceptors, ...methodInterceptors].map((ref) =>
+    typeof ref === "function"
+      ? (resolver.resolveClassInstance(
+          ref,
+          module,
+          rosters,
+          new Set(),
+        ) as MiniNestInterceptor)
+      : ref,
+  );
+}
+
+/**
  * 实例化控制器，并把原型上登记的路由数组拍平成 RouteEntry（含前缀拼接后的完整路径）。
  * 守卫引用同时在此解析成实例（走 resolver 的完整 DI 链），请求期零解析开销。
  */
@@ -100,15 +133,13 @@ export function registerRoutes(
   // global 先行、local 后补：与真 Nest「全局中间件先于模块中间件」的执行顺序一致。
   // cache 让同一条登记记录跨路由只物化一次（DI 单例语义由容器保证，缓存省重复解析）
   const buckets = [...middlewares.global, ...middlewares.local];
-  const materialized = new Map<
-    MiddlewareRegistration,
-    MiddlewareHandler[]
-  >();
+  const materialized = new Map<MiddlewareRegistration, MiddlewareHandler[]>();
   return controllers.flatMap((controller) => {
     const target = new controller(
       ...resolver.resolveDependencies(controller, module),
     );
     const classGuards = readList<GuardRef>(controller, METADATA_KEYS.guards);
+    const classInterceptors = readList(controller, METADATA_KEYS.interceptors);
     const prefix =
       (Reflect.getMetadata(METADATA_KEYS.controller, controller) as
         | string
@@ -131,7 +162,21 @@ export function registerRoutes(
           rosters,
           classGuards,
         ),
-        middleware: forwardMiddleware(routeInfo, url, buckets, resolver, materialized),
+        middleware: forwardMiddleware(
+          routeInfo,
+          url,
+          buckets,
+          resolver,
+          materialized,
+        ),
+        interceptors: resolveInterceptors(
+          controller,
+          routeInfo,
+          module,
+          resolver,
+          rosters,
+          classInterceptors,
+        ),
       };
     });
   });
@@ -172,18 +217,53 @@ function runMiddleware(
 }
 
 /**
+ * 拦截器链执行（请求期）：reduceRight 把 handler 闭包逐层包进各拦截器的 next——
+ * 数组第一个元素最后包、落在最外层（注册顺序 = 执行顺序，与守卫链直觉一致）。
+ *
+ * next 的契约：调用它 = 启动下游（内层拦截器 → 管道 → handler），返回的 Promise
+ * 由下游的 async 函数自己管理，pending 到 handler return 才落定——所以
+ * `await next()` 的求值结果就是下游返回值，拦截器可改写后再交回外层。
+ *
+ * once 防呆：next() 是"放行并等待一次下游"的原子操作，重复调用会重复执行
+ * handler（副作用翻倍）——第二次调用直接抛错，fail-fast 而非静默重放。
+ */
+function runInterceptors(
+  interceptors: MiniNestInterceptor[],
+  ctx: Context,
+  handler: () => Promise<any>,
+): Promise<any> {
+  return interceptors.reduceRight(
+    (downstream, ic) => () => ic.intercept(ctx, once(downstream)),
+    handler,
+  )();
+}
+
+function once(fn: () => Promise<any>): () => Promise<any> {
+  let called = false;
+  return () => {
+    if (called) {
+      throw new Error(
+        "next() 只能调用一次：重复调用会重复执行 handler（副作用翻倍）。复用结果请存变量；重试请显式封装并确保幂等",
+      );
+    }
+    called = true;
+    return fn();
+  };
+}
+
+/**
  * 把路由表挂载为 Koa 中间件：解析 body → 按 method + path（含 :param）匹配分发。
  * handler 支持 async（await 后写入 ctx.body）；方法抛错统一兜底为 500 JSON。
  *
  * 守卫织入点：分发循环里、handler 调用前——框架独占调用权，无需任何代理。
  * 守卫实例已在启动期 resolveGuards 解析进 RouteEntry，请求期只做顺序检查。
  *
- * 执行顺序：中间件 → 守卫 → 管道/DTO → handler。
+ * 执行顺序：中间件 → 守卫 → 拦截器（前置）→ 管道/DTO → handler → 拦截器（后置）。
  * 中间件自行终结响应（如 CORS 预检 204）时短路：守卫与 handler 不执行。
  */
 export function mountRoutes(app: Koa, routes: RouteEntry[]): void {
   app.use(bodyParser());
-  app.use(async (ctx) => {
+  app.use(async (ctx, next) => {
     // CORS 预检（OPTIONS + Access-Control-Request-Method）没有登记的 OPTIONS 路由，
     // 忽略 method 借道命中同路径 entry，把应答权交给中间件
     const isPreflight =
@@ -223,9 +303,12 @@ export function mountRoutes(app: Koa, routes: RouteEntry[]): void {
             return;
           }
         }
-        // 参数级处理（取值 → 管道转换 → DTO 校验）在 route.ts 的包装方法里
-        // （handler 的调用现场），失败抛 HttpError(400) 落下方 catch
-        const result = await entry.target[entry.routeInfo.name](ctx);
+        // 拦截器链：环绕"管道/DTO 校验 → handler"整段——前置段在守卫之后、
+        // 参数装配之前执行；await next() 的落定值是 handler 返回值，可改写。
+        // 返回值（可能已被变换）直接写响应；下游抛错穿透到下方 catch 统一兜底
+        const result = await runInterceptors(entry.interceptors, ctx, () =>
+          entry.target[entry.routeInfo.name](ctx),
+        );
         ctx.body = result ?? {};
       } catch (err) {
         // HttpError 自带语义化状态码（校验失败 400 等），其余兜底 500

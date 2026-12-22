@@ -26,6 +26,7 @@ import { ControllerGuard } from "./modules/guard/guard.providers";
 import mysqlConfig from "./config/mysql.config";
 import { DBModule } from "./modules/database/db.module";
 import { CorsMiddleware } from "./middleware/cors.middleware";
+import { TransformInterceptor } from "./modules/interceptor/transform.interceptor";
 
 @Module({
   controllers: [AppController],
@@ -33,6 +34,7 @@ import { CorsMiddleware } from "./middleware/cors.middleware";
     AppService,
     ControllerGuard,
     CorsMiddleware,
+    TransformInterceptor,
     {
       provide: "test_value",
       useValue: "123",

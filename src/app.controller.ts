@@ -16,15 +16,18 @@ import {
   Post,
   Query,
   UseGuards,
+  UseInterceptors,
 } from "./libs/nest";
 import { TestClassToken } from "./modules/cache/redis.providers";
 import { ControllerGuard } from "./modules/guard/guard.providers";
+import { TransformInterceptor } from "./modules/interceptor/transform.interceptor";
 import { ConfigToken } from "./modules/logger/logger.module";
 import { LoggerService } from "./modules/logger/logger.service";
 import { MenuService } from "./modules/menu/menu.service";
 
 @Controller
 @UseGuards(ControllerGuard)
+@UseInterceptors(TransformInterceptor)
 class AppController {
   constructor(
     /** 构造器注入：依赖由 resolveDependencies 按 design:paramtypes 自动解析 */
@@ -40,17 +43,17 @@ class AppController {
     @Inject(TestClassToken) testClassToken: string,
     @Inject(ConfigToken) configToken: string,
   ) {
-    console.log(
-      test_value,
-      appConfig,
-      redisClient,
-      cacheRepo.data,
-      appLog,
-      logLevel,
-      testClassToken,
-      configToken,
-      "AppController inject",
-    );
+    // console.log(
+    //   test_value,
+    //   appConfig,
+    //   redisClient,
+    //   cacheRepo.data,
+    //   appLog,
+    //   logLevel,
+    //   testClassToken,
+    //   configToken,
+    //   "AppController inject",
+    // );
   }
 
   /** 探活路由：无参数装饰器时包装层直接传 ctx */

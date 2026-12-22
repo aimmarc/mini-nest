@@ -23,5 +23,6 @@ export { HttpError } from "./core/validator";
 export { applyPipes } from "./core/pipes";
 
 export * from "./aop/guards";
+export * from "./aop/interceptor";
 
 export * from "./config/module";
