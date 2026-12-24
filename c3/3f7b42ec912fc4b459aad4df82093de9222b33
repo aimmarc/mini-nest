@@ -1,0 +1,37 @@
+src/app.service.ts
+  h_cf3d1ed8e2b93c 15-22
+src/modules/filter/all-exceptions.filter.ts
+  h_cf3d1ed8e2b93c 1-17
+src/libs/nest/aop/filter.ts
+  h_cf3d1ed8e2b93c 1-9
+  h_cf3d1ed8e2b93c 10-64
+src/libs/nest/core/executor.ts
+  h_cf3d1ed8e2b93c 46,151,177
+  h_cf3d1ed8e2b93c 2,5,7,12,29,31,37-39,42,47-60,62,64-144,149-150,152-153,165-176,194-201,315-366
+src/libs/nest/types.ts
+  h_cf3d1ed8e2b93c 150,172,267,278-283,286-310
+  h_cf3d1ed8e2b93c 39-40,149,151-152,171,173,268-277,284-285,311
+README.md
+  h_cf3d1ed8e2b93c 3,10,43-44,47-59,67-70,74-76,91,99-100,118-119,122,155-157,175
+src/app.module.ts
+  h_cf3d1ed8e2b93c 30,39
+src/index.ts
+  h_cf3d1ed8e2b93c 2-7,10,16,18-22,24-25,34-40,42-46
+src/libs/nest/core/router.ts
+  h_cf3d1ed8e2b93c 6-7,121-153,178,216-223,298-327,330,335-336,339-343,393-395
+src/libs/nest/index.ts
+  h_cf3d1ed8e2b93c 27
+src/tests/nest.test.ts
+  h_cf3d1ed8e2b93c 29-35,312-313,315-316,1272-1576
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c33f7b42ec912fc4b459aad4df82093de9222b33",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
