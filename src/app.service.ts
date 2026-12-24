@@ -12,6 +12,14 @@ export class AppService {
     console.log("userService", userService.aaa);
   }
 
+  onModuleInit() {
+    console.log("onModuleInit");
+  }
+
+  onModuleDestroy() {
+    console.log("onModuleDestroy");
+  }
+
   /** 空方法：仅用于验证注入成功（controller 里访问 appService.test） */
   test() {}
 }

@@ -26,6 +26,13 @@ import {
   ExecutionContext,
   HttpError,
   METADATA_KEYS,
+  OnModuleInit,
+  OnModuleDestroy,
+  OnApplicationBootstrap,
+  UseFilters,
+  UseInterceptors,
+  MiniNestInterceptor,
+  Catch,
 } from "../libs/nest";
 import { IsInt, IsNotEmpty, IsOptional, IsString, Min, ValidateIf } from "class-validator";
 import { Type } from "class-transformer";
@@ -302,12 +309,11 @@ test("useValue：token 未注册时启动解析即报（不静默注入 undefine
   @Module({ providers: [MissingConsumer] }) // 没有 MISSING 的 useValue 定义
   class Root {}
 
+  // 生命周期阶段强制实例化所有 provider（对齐 Nest 急切模型）：
+  // 接线错误不再惰性等待手动 resolve 才暴露，启动即 fail-fast
   const app = new Koa();
-  const nest = Nest.create(app);
-  await nest.execute(Root);
-
-  assert.throws(
-    () => nest.resolveDependencies(MissingConsumer, Root),
+  await assert.rejects(
+    () => Nest.create(app).execute(Root),
     /token "MISSING" 未在 Root 的可见范围内注册/,
   );
 });
@@ -1261,5 +1267,310 @@ test("转换先于校验：无 key DTO 位的管道先跑，校验基于转换�
     assert.equal(bad.status, 400);
     const badJson: any = await bad.json();
     assert.match(badJson.message, /page/);
+  });
+});
+
+// ── 应用生命周期钩子 ────────────────────────────────────────────────────────
+
+test("生命周期：onModuleInit 按模块图序触发，close 逆序触发 destroy 序列", async () => {
+  const events: string[] = [];
+
+  @Injectable()
+  class A implements OnModuleInit, OnModuleDestroy {
+    async onModuleInit() {
+      events.push("init:A");
+    }
+    onModuleDestroy() {
+      events.push("destroy:A");
+    }
+  }
+  @Injectable()
+  class B implements OnModuleInit, OnModuleDestroy {
+    async onModuleInit() {
+      events.push("init:B");
+    }
+    onModuleDestroy() {
+      events.push("destroy:B");
+    }
+  }
+  @Module({ providers: [A, B] })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app);
+  await nest.execute(Root);
+  assert.deepEqual(events, ["init:A", "init:B"]); // 启动序：扫描图深度序 / provider 登记序
+
+  await nest.close();
+  assert.deepEqual(events, ["init:A", "init:B", "destroy:B", "destroy:A"]); // 终止序：启动的镜像
+});
+
+test("生命周期：onApplicationBootstrap 在全部 onModuleInit 之后触发", async () => {
+  const events: string[] = [];
+
+  @Injectable()
+  class SlowService implements OnModuleInit {
+    async onModuleInit() {
+      events.push("init");
+    }
+  }
+  @Injectable()
+  class ReadyService implements OnApplicationBootstrap {
+    onApplicationBootstrap() {
+      events.push("bootstrap");
+    }
+  }
+  @Module({ providers: [SlowService, ReadyService] })
+  class Root {}
+
+  const app = new Koa();
+  await Nest.create(app).execute(Root);
+  assert.deepEqual(events, ["init", "bootstrap"]); // 就绪钩子晚于全部模块 init
+});
+
+test("生命周期：无人注入的 provider 也被强制实例化以触发钩子", async () => {
+  let initialized = false;
+
+  @Injectable()
+  class Lonely implements OnModuleInit {
+    onModuleInit() {
+      initialized = true; // 容器惰性：若不强制物化，这里永远不会跑
+    }
+  }
+  @Module({ providers: [Lonely] }) // 没有任何 controller / provider 注入它
+  class Root {}
+
+  const app = new Koa();
+  await Nest.create(app).execute(Root);
+  assert.ok(initialized);
+});
+
+test("应用形态：Nest.create(根模块) 内部建底座，listen 完成装配与监听", async () => {
+  @Injectable()
+  class Svc {
+    hello() {
+      return { hi: "hi" };
+    }
+  }
+  @Controller
+  class Ctrl {
+    constructor(private readonly svc: Svc) {}
+    @Get("/hi")
+    hi() {
+      return this.svc.hello();
+    }
+  }
+  @Module({ providers: [Svc], controllers: [Ctrl] })
+  class Root {}
+
+  const app = Nest.create(Root); // 不传 Koa：底座由框架内部创建
+  const server = await app.listen(0); // 装配 + 生命周期 + 监听一步到位
+  const port = (server.address() as any).port as number;
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/hi`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { hi: "hi" });
+  } finally {
+    await app.close();
+  }
+
+  await assert.rejects(() => app.listen(0), /listen 已调用/); // 防重复监听
+});
+
+// ── 异常过滤器（exception filters）─────────────────────────────────────────
+
+class UserNotFoundError extends Error {
+  constructor(readonly userId: number) {
+    super(`用户 ${userId} 不存在`);
+  }
+}
+
+test("filter：方法级专项 filter 把领域异常翻译成响应（instanceof 匹配）", async () => {
+  @Injectable()
+  class UserNotFoundFilter {
+    catch(exception: unknown, ctx: any): void {
+      const e = exception as UserNotFoundError;
+      ctx.status = 404;
+      ctx.body = { code: 404, message: e.message, userId: e.userId };
+    }
+  }
+  @Injectable()
+  class Repo {
+    find() {
+      throw new UserNotFoundError(999);
+    }
+  }
+  @Controller
+  class Ctrl {
+    constructor(private readonly repo: Repo) {}
+    @UseFilters(UserNotFoundFilter) // 类引用：走 DI 物化
+    @Get("/u/:id")
+    find() {
+      return this.repo.find(); // 抛领域异常，handler 一行不写
+    }
+  }
+  @Module({ providers: [Repo, UserNotFoundFilter], controllers: [Ctrl] })
+  class Root {}
+
+  const app = new Koa();
+  await Nest.create(app).execute(Root);
+  await withServer(app, async (port) => {
+    const res = await fetch(`http://127.0.0.1:${port}/u/999`);
+    assert.equal(res.status, 404);
+    const body: any = await res.json();
+    assert.equal(body.code, 404);
+    assert.equal(body.userId, 999); // 领域异常的上下文透传到响应
+  });
+});
+
+test("filter：类级 filter 覆盖该控制器全部路由；不匹配的异常穿透到内置兜底", async () => {
+  @Injectable()
+  @Catch(UserNotFoundError) // 只接这一类：HttpError(400) 不匹配 → 穿透到内置兜底
+  class UserNotFoundFilter {
+    catch(_exception: unknown, ctx: any): void {
+      ctx.status = 404;
+      ctx.body = { code: 404, message: "资源不存在" };
+    }
+  }
+  @Injectable()
+  class Repo {
+    boom() {
+      throw new UserNotFoundError(1);
+    }
+    ok() {
+      return { fine: true };
+    }
+  }
+  @Controller
+  @UseFilters(UserNotFoundFilter) // 类级：全部路由
+  class Ctrl {
+    constructor(private readonly repo: Repo) {}
+    @Get("/hit")
+    hit() {
+      this.repo.boom(); // UserNotFoundError → 类级 filter 接 → 404
+    }
+    @Get("/miss")
+    miss() {
+      throw new HttpError(400, "参数坏"); // instanceof 不匹配 → 穿透 → 内置兜底 400
+    }
+    @Get("/clean")
+    clean() {
+      return this.repo.ok(); // 不抛错：filter 不参与正常路径
+    }
+  }
+  @Module({ providers: [Repo, UserNotFoundFilter], controllers: [Ctrl] })
+  class Root {}
+
+  const app = new Koa();
+  await Nest.create(app).execute(Root);
+  await withServer(app, async (port) => {
+    const hit = await fetch(`http://127.0.0.1:${port}/hit`);
+    assert.equal(hit.status, 404);
+    assert.deepEqual(await hit.json(), { code: 404, message: "资源不存在" });
+
+    const miss = await fetch(`http://127.0.0.1:${port}/miss`);
+    assert.equal(miss.status, 400); // 穿透：内置兜底（HttpError → status）
+    assert.deepEqual(await miss.json(), { code: 400, message: "参数坏" });
+
+    const clean = await fetch(`http://127.0.0.1:${port}/clean`);
+    assert.equal(clean.status, 200);
+    assert.deepEqual(await clean.json(), { fine: true });
+  });
+});
+
+test("filter：全局 catch-all 殿后——局部未命中的未知异常由它接住", async () => {
+  @Injectable()
+  @Catch(UserNotFoundError) // 只接领域异常：未知 Error 不匹配 → 穿透给全局 catch-all
+  class DomainFilter {
+    catch(_exception: UserNotFoundError, _ctx: any): void {} // 故意空实现：命中即终结
+  }
+  @Injectable()
+  class AllExceptionsFilter {
+    caught: unknown = null; // DI 单例：断言直接读实例字段
+    catch(exception: unknown, ctx: any): void {
+      this.caught = exception;
+      ctx.status = 503;
+      ctx.body = { code: 503, message: "服务暂时不可用" };
+    }
+  }
+  @Injectable()
+  class Repo {
+    explode() {
+      throw new Error("内部炸了"); // 非领域异常：局部 filter 不匹配
+    }
+  }
+  @Controller
+  @UseFilters(DomainFilter)
+  class Ctrl {
+    constructor(private readonly repo: Repo) {}
+    @Get("/x")
+    x() {
+      this.repo.explode();
+    }
+  }
+  @Module({ providers: [Repo, DomainFilter, AllExceptionsFilter], controllers: [Ctrl] })
+  class Root {}
+
+  const app = new Koa();
+  const nest = Nest.create(app, { globalFilters: [AllExceptionsFilter] });
+  await nest.execute(Root);
+  await withServer(app, async (port) => {
+    const res = await fetch(`http://127.0.0.1:${port}/x`);
+    assert.equal(res.status, 503); // 全局 catch-all 接住 → 503
+    assert.deepEqual(await res.json(), { code: 503, message: "服务暂时不可用" });
+
+    // 全局 filter 走 DI（单例在根容器）：取到的就是请求期被调用的同一实例
+    const inst = nest.resolver.resolveClassInstance(
+      AllExceptionsFilter,
+      Root,
+      nest.resolver.collectRosters(Root),
+      new Set(),
+    ) as InstanceType<typeof AllExceptionsFilter>;
+    assert.ok(inst.caught instanceof Error);
+  });
+});
+
+test("filter：守卫与拦截器抛的异常同样汇入 filter 层", async () => {
+  class GateError extends Error {}
+  @Injectable()
+  class GateFilter {
+    catch(exception: unknown, ctx: any): void {
+      ctx.status = 429;
+      ctx.body = { code: 429, message: "触发限流" };
+    }
+  }
+  @Injectable()
+  class Guard implements CanActivate {
+    canActivate(): boolean {
+      throw new GateError("限流器触发");
+    }
+  }
+  @Injectable()
+  class Ic implements MiniNestInterceptor {
+    intercept(_ctx: any, _next: () => Promise<any>): Promise<any> {
+      throw new GateError("拦截器前置炸了");
+    }
+  }
+  @Controller
+  class Ctrl {
+    @UseGuards(Guard)
+    @Get("/g")
+    g() {}
+    @UseFilters(GateFilter)
+    @UseInterceptors(Ic)
+    @Get("/i")
+    i() {}
+  }
+  @Module({ providers: [Guard, Ic, GateFilter], controllers: [Ctrl] })
+  class Root {}
+
+  const app = new Koa();
+  await Nest.create(app).execute(Root);
+  await withServer(app, async (port) => {
+    // 守卫抛错同样走 catch 块：/g 路由没有 filter → GateError 非 HttpError → 内置兜底 500
+    const g = await fetch(`http://127.0.0.1:${port}/g`);
+    assert.equal(g.status, 500);
+    const i = await fetch(`http://127.0.0.1:${port}/i`);
+    assert.equal(i.status, 429); // 拦截器抛错被方法级 filter 接住
   });
 });

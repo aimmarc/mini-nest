@@ -36,6 +36,8 @@ export interface RouteEntry {
   middleware: MiddlewareHandler[];
   /** 启动期解析好的拦截器实例链（类级在前、方法级在后；数组顺序 = 洋葱从外到内） */
   interceptors: MiniNestInterceptor[];
+  /** 启动期解析好的 filter 实例链（方法级在前、类级在后；询问顺序即此序，全局殿后） */
+  filters: ExceptionFilter[];
 }
 
 // ── 参数装饰器 ──────────────────────────────────────────────
@@ -144,6 +146,10 @@ export const METADATA_KEYS = {
   paramtypes: "design:paramtypes",
   guards: "__guards__",
   interceptors: "__interceptors__",
+  /** @UseFilters 登记表（filter 链，方法级四参 / 类级两参） */
+  filter: "__filter__",
+  /** @Catch 声明的异常类型列表（空 = catch-all） */
+  catch: "__catch__",
 } as const;
 
 export interface CanActivate {
@@ -162,7 +168,9 @@ export interface ExecutionContext {
 export type GuardRef = Constructor<CanActivate> | CanActivate;
 
 /** UseInterceptors 可接受的拦截器形态：类引用（启动期经 DI 实例化）或现成实例 */
-export type InterceptorRef = Constructor<MiniNestInterceptor> | MiniNestInterceptor;
+export type InterceptorRef =
+  | Constructor<MiniNestInterceptor>
+  | MiniNestInterceptor;
 
 export interface PipeTransform {
   transform: (value: any) => any;
@@ -255,4 +263,49 @@ export interface MiniNestMiddleware {
 // 拦截器接口（目标 API）：intercept(ctx, next) —— next 返回下游结果的 Promise
 export interface MiniNestInterceptor {
   intercept(ctx: Context, next: () => Promise<any>): Promise<any>;
+}
+
+// ── 异常过滤（AOP 漏斗最外圈：整条请求管线的统一异常出口）────────────
+
+/** 异常过滤器：把异常翻译成 HTTP 响应；写完 ctx.status/body 即终结（不再问后面的 filter） */
+export interface ExceptionFilter {
+  catch(exception: unknown, ctx: Context): void;
+}
+
+/** UseFilters 可接受的形态：类引用（启动期经 DI 实例化）或现成实例 */
+export type FilterRef = Constructor<ExceptionFilter> | ExceptionFilter;
+
+// ── 应用生命周期（约定式：方法存在即被框架在对应时机调用）─────
+
+/** Nest.create 的选项 */
+export interface NestCreateOptions {
+  /** 开启终止信号处理：SIGTERM/SIGINT → destroy 钩子逆序 → server.close()（对齐 enableShutdownHooks） */
+  shutdownHooks?: boolean;
+  /** 全局异常过滤器（catch-all 兜底等）：所有路由可见，询问顺序殿后于局部 filter */
+  globalFilters?: FilterRef[];
+}
+
+/** 启动相：宿主模块依赖全部解析完成后触发；返回 Promise 被 await，可延迟整个应用启动 */
+export interface OnModuleInit {
+  onModuleInit(): void | Promise<void>;
+}
+
+/** 启动相：全部模块就绪、尚未监听端口（listen 在其后才发生） */
+export interface OnApplicationBootstrap {
+  onApplicationBootstrap(): void | Promise<void>;
+}
+
+/** 终止相第一波：清理模块持有的资源（连接、定时器等） */
+export interface OnModuleDestroy {
+  onModuleDestroy(): void | Promise<void>;
+}
+
+/** 终止相第二波：跑完才关连接——给在途请求留善后窗口 */
+export interface BeforeApplicationShutdown {
+  beforeApplicationShutdown(signal?: string): void | Promise<void>;
+}
+
+/** 终止相最后一步：连接已全部关闭后的收尾 */
+export interface OnApplicationShutdown {
+  onApplicationShutdown(signal?: string): void | Promise<void>;
 }

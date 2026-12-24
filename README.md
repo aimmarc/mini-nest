@@ -1,13 +1,13 @@
 # mini-nest
 
-从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、动态模块、配置体系、路由装饰器、守卫与参数管道、类中间件、循环依赖检测。
+从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、动态模块、配置体系、路由装饰器、守卫与参数管道、类中间件、拦截器、异常过滤器、生命周期钩子、循环依赖检测。
 
 ## 快速开始
 
 ```bash
 npm install
 
-npm run serve      # 启动 Koa 服务（默认 3000，PORT=3001 可换端口）
+npm run serve      # 编译 + 以 serve 模式启动（Nest.create 形态，默认 3000，PORT=3001 可换端口）
 npm test           # 编译并运行全部测试（node:test）
 node dist/examples/06-simple-di.js   # 单独运行某个示例
 ```
@@ -40,7 +40,22 @@ curl -X OPTIONS http://localhost:3000/app/postTest \
 | `@Module({...})` | 类 | IoC 登记边界：controllers + providers + imports + exports |
 | `@Global()` | 类 | 全局模块：豁免消费方 imports，向所有模块开放 exports |
 | `@UseGuards(...)` | 类/方法 | 准入守卫：类引用（走 DI 实例化）或实例双形态，顺序执行 + 短路拒绝 |
+| `@UseInterceptors(...)` | 类/方法 | 环绕拦截器：`intercept(ctx, next)` 两段式——`await next()` 前拿请求、后拿响应，可改写返回值（RxJS 语义的函数式对应物） |
+| `@Catch(...types)` / `@UseFilters(...)` | 类/方法 | 异常过滤器：`@Catch` 声明接哪些异常类型（空参 = catch-all），`@UseFilters` 类级/方法级挂载，`catch(exception, ctx)` 直写 Koa 响应 |
 | `MiniNestModule.configure` | 模块类方法 | 中间件登记入口：`consumer.apply(...).exclude(...).forRoutes(...)` 链式声明 |
+
+启动形态：
+
+```ts
+// 对齐真 Nest：框架内部建 Koa，用户不碰实例；use = 底座中间件，listen = 装配 + 监听
+const app = Nest.create(AppModule, {
+  shutdownHooks: true,               // SIGTERM/SIGINT → 优雅下线（默认关）
+  globalFilters: [AllExceptionsFilter], // 全局 catch-all 殿后兜底
+});
+app.use(async (ctx, next) => { /* Koa 洋葱最外层 */ await next(); });
+await app.listen(3000);
+await app.close();                   // destroy 逆序 → beforeShutdown → server.close → onApplicationShutdown
+```
 
 运行时能力：
 
@@ -49,11 +64,16 @@ curl -X OPTIONS http://localhost:3000/app/postTest \
 - **启动两阶段**：先做模块完整性校验（exported ⊆ providers、转发模块 ∈ imports），再预计算各模块依赖名册
 - **token 注入**：`useValue` / `useFactory`（async + `inject` 依赖）/ `useClass` / `useExisting` 全形态，token 缺失启动即报错
 - **动态模块**：`forRoot` 等静态工厂产出 `DynamicModule` 对象，启动图扫描在边界做结构判别与归一化（providers / imports / exports 追加合并、`global` 动态标记与 `@Global` 同链路），下游名册 / 物化 / 路由管线零感知
-- **类中间件**：模块类 `configure(consumer)` 链式登记（`apply / exclude / forRoutes`），作用域跟随登记模块、`@Global` 模块全站生效；类中间件与守卫同一 DI 链路物化（单例 + 可见性校验），请求期顺序：**中间件 → 守卫 → 管道/DTO → handler**；中间件可终结响应短路（CORS 预检 204 即靠此语义），预检请求借道同路径路由进中间件
+- **类中间件**：模块类 `configure(consumer)` 链式登记（`apply / exclude / forRoutes`），作用域跟随登记模块、`@Global` 模块全站生效；类中间件与守卫同一 DI 链路物化（单例 + 可见性校验），请求期顺序：**中间件 → 守卫 → 拦截器 → 管道/DTO → handler**；中间件可终结响应短路（CORS 预检 204 即靠此语义），预检请求借道同路径路由进中间件
+- **拦截器**：`@UseInterceptors` 类级/方法级叠加，`intercept(ctx, next)` 环绕式——`next` 是"下游启动器"（闭包直接调 handler，`await next()` 即 handler 结果），`reduceRight` 嵌套成洋葱链，注册顺序 = 外层到内层；`once` 防呆禁重复调用；请求期位于守卫之后管道之前，可做响应格式化 / 缓存 / 日志（样本 `TransformInterceptor` 统一 `{ data }` 包装）
+- **异常过滤器**：`@Catch(...types)` 空参 = catch-all、有参 = `instanceof` 分类匹配；`@UseFilters` 方法级/类级挂载（类引用走 DI 物化，构造器注入可用），询问顺序**方法级 → 类级 → 全局殿后**（数组序即询问序，命中即终结），全穿透落内置兜底（`HttpError` → 状态码，其余 500）；`Nest.create` 选项 `globalFilters` 注册全局 filter（类引用也要求登记 providers，可见性 fail-fast）；中间件层抛出的异常只有全局 filter 能接
+- **生命周期钩子**：`onModuleInit / onApplicationBootstrap / onModuleDestroy / beforeApplicationShutdown / onApplicationShutdown` 五钩子，约定方法名 + prototype 检测（无装饰器）；启动沿模块图深度序逐个 `await`，关闭逆序；启动期强制实例化所有 providers（孤岛 provider 钩子才能跑，急切模型 fail-fast）；`Nest.create(…, { shutdownHooks: true })` 接管 SIGTERM/SIGINT 优雅下线
 - **配置模块**：`ConfigModule.forRoot` + `ConfigService`——dotenv 加载 `.env`（先命中先用，环境变量不覆盖已有）、`registerAs` 命名空间折叠、点路径 `get`、进程内缓存；`isGlobal: true` 全局可注入
 - **数据库接入（Prisma）**：`DBModule.forRootAsync` 的 useFactory 注入 ConfigService 取值，经 driver adapter（`@prisma/adapter-mariadb`）构造 `PrismaClient` 单例——Prisma 7 无内置引擎，连接参数与池策略全部走 adapter；`$queryRaw` 作复杂 SQL 逃生舱
 - **循环依赖检测**：`chain` 集合贯穿递归，报错带完整链条（`A → B → A`）
-- **请求生命周期拦截**：守卫链（启动期 DI 解析进路由表，请求期顺序短路）→ 参数位流水线（取值 → 管道转换 → DTO 校验，`HttpError` 按状态码响应）
+- **请求生命周期拦截**：守卫链（启动期 DI 解析进路由表，请求期顺序短路）→ 拦截器环绕链（前置 / 后置两切点）→ 参数位流水线（取值 → 管道转换 → DTO 校验，`HttpError` 按状态码响应）→ 异常过滤器链兜底
+- 生命周期钩子：五钩子（`onModuleInit` / `onApplicationBootstrap` / `onModuleDestroy` / `beforeApplicationShutdown` / `onApplicationShutdown`），启动深度序逐模块 `await`、关闭逆序；启动期强制实例化全部 providers，孤岛 provider 钩子也能跑；`shutdownHooks: true` 接管 SIGTERM/SIGINT
+- 应用形态对齐真 Nest：`Nest.create(根模块, options)` 框架内部建 Koa——`use` 透传底座中间件、`listen` = 装配 + 启动钩子 + 监听、`close` = destroy 逆序 → 关闭钩子 → `server.close()`；同时兼容传 Koa 实例的旧形态
 - **参数校验**：无 key 参数位接 DTO（body / query / param 三通道），`class-validator` + `class-transformer`（`plainToInstance` + whitelist），失败聚合文案抛 400
 - **参数管道**：`@Query("key", pipe)` / `@Query(pipe)`，转换先于校验；转换失败抛 400（转换即校验）
 - **健壮的失败诊断**：
@@ -68,7 +88,7 @@ src/
 │   ├── core/                #   按职责拆分：
 │   │   ├── executor.ts      #     Nest 类：模块图登记 → 名册预计算 → 物化 → 挂载编排
 │   │   ├── resolver.ts      #     运行时 DI 引擎（token 物化 + 类依赖解析 + 容器状态）
-│   │   ├── router.ts        #     HTTP 层（路由注册 / 守卫解析 / Koa 挂载 / 路径匹配 / 中间件请求期链）
+│   │   ├── router.ts        #     HTTP 层（路由注册 / 守卫·拦截器·过滤器解析 / Koa 挂载 / 路径匹配 / 请求期链）
 │   │   ├── middleware.ts    #     中间件收集器（链式 consumer）+ 路由匹配 + DI 物化
 │   │   ├── validator.ts     #     参数校验（DTO 三通道 + HttpError）
 │   │   ├── pipes.ts         #     参数管道（applyPipes 纯函数）
@@ -76,6 +96,8 @@ src/
 │   │   ├── integrity.ts     #     模块铁律启动期校验
 │   │   └── roster.ts        #     exports 名册展开
 │   ├── aop/guards.ts        #   @UseGuards 守卫装饰器
+│   ├── aop/interceptor.ts   #   @UseInterceptors 拦截器装饰器
+│   ├── aop/filter.ts        #   @Catch / @UseFilters 异常过滤器装饰器
 │   ├── config/              #   module.ts（ConfigModule.forRoot + registerAs）、service.ts（ConfigService）
 │   ├── ioc/                 #   container.ts（模块容器）、module.ts（登记边界 + @Global）
 │   ├── di/injectable.ts     #   @Injectable / @Inject
@@ -93,9 +115,11 @@ src/
 │   ├── menu/                #   menu.module / menu.service
 │   ├── logger/              #   logger.module（@Global 全局依赖样本）+ 两个 service
 │   ├── guard/               #   ControllerGuard（守卫样本：类作 token + @Inject 注入）
+│   ├── interceptor/         #   transform.interceptor.ts（响应统一包装样本）
+│   ├── filter/              #   all-exceptions.filter.ts（全局 catch-all 兜底样本）
 │   ├── cache/               #   redis.providers（useFactory / useClass token 装配样本）
 │   └── database/            #   db.module（PrismaClient 经 driver adapter 装配）/ db.repository（ORM 数据访问层）/ db.controller（CRUD 演示端点）/ db.dto
-├── tests/                   # node:test 用例（模块隔离 / global / token / 守卫 / 校验 / 管道）
+├── tests/                   # node:test 用例（模块隔离 / global / token / 守卫 / 校验 / 管道 / 拦截器 / 过滤器 / 生命周期）
 └── examples/                # 装饰器示例（01 → 07）
 ```
 
@@ -128,7 +152,9 @@ src/
 - token 体系完整化：`useFactory`（async factory + `inject` 依赖，启动期全图物化，消费期同步查表）/ `useClass`（实现类替换）/ `useExisting`（别名共享同一实例）
 - 类作 token：类可作 `provide` / `exports` / `@Inject` / 构造器参数类型（paramtype 即 token），铁律校验与可见性全链路打通
 - 跨模块 token 转发：token 形态提供者经 `exports` / `@Global` 开放，单例归属声明方容器
-- 守卫：`@UseGuards` 类级/方法级叠加（全局语义留待 interceptor 阶段），类引用走 DI 解析、实例直用，请求期顺序执行 + 短路 403
+- 守卫：`@UseGuards` 类级/方法级叠加，类引用走 DI 解析、实例直用，请求期顺序执行 + 短路 403
+- 拦截器：`@UseInterceptors` 类级/方法级叠加，`intercept(ctx, next)` 环绕式（`await next()` 两切点：前置取请求、后置拿响应可改写），`reduceRight` 嵌套洋葱链 + `once` 防呆；类引用走 DI 物化，样本 `TransformInterceptor` 响应格式化
+- 异常过滤器：`@Catch` 分类（空参 catch-all）/ `@UseFilters` 方法级 → 类级 → 全局三级注册，方法级最先问、全局殿后，命中即终结；全穿透落内置兜底（HttpError 状态码 / 500）；全局 filter 经 `Nest.create` 选项注册，样本 `AllExceptionsFilter`
 - 参数管道：参数位第二参挂 pipe（`@Query("key", pipe)` / `@Query(pipe)`），转换先于校验，转换失败抛 400
 - 参数校验：无 key 参数位接 DTO（body / query / param 三通道），`class-validator` + `class-transformer`，失败聚合文案抛 `HttpError(400)`
 - executor 按职责拆分：编排 / DI 引擎 / HTTP / 校验 / 管道 / 元数据 / 铁律 / 名册 八个模块
@@ -146,8 +172,7 @@ src/
 - [ ] multi providers：同 token 多值聚合（`useValue` 之外的 `@Inject` 数组语义）
 - [ ] 循环依赖解析：`forwardRef` 占位实例 + 延迟解引用（当前只做检测）
 - [ ] 作用域：请求级实例（request scope）、`@Optional()` 可选依赖
-- [ ] 生命周期钩子：`onModuleInit` / `onApplicationBootstrap` 等
-- [ ] AOP 补全：interceptors（环绕前后）/ exception filters（分类兜底），全局注册语义
+- [ ] 全局注册 token 化：`APP_INTERCEPTOR` / `APP_FILTER` 聚合 provider（当前经 `Nest.create` 选项表达）
 - [ ] 静态资源、响应序列化约定
 
 **服务端生态**

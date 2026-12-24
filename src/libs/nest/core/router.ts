@@ -3,6 +3,8 @@ import bodyParser from "koa-bodyparser";
 import {
   CanActivate,
   Constructor,
+  ExceptionFilter,
+  FilterRef,
   GuardRef,
   InterceptorRef,
   MiddlewareHandler,
@@ -117,6 +119,39 @@ function resolveInterceptors(
 }
 
 /**
+ * 过滤器链解析（启动期一次性）：**方法级在前、类级在后**——与守卫/拦截器的
+ * 「类级在前」相反，因为 filter 的数组顺序即异常询问顺序，真 Nest 语义是
+ * 离业务近的先问（方法 → 类 → 全局殿后），专项 filter 优先于类级/全局兜底。
+ * 与守卫完全同一套 DI 链路：类引用走 resolveClassInstance（可见性校验 +
+ * 注入 + 单例缓存），实例形态直接使用。
+ */
+function resolveFilters(
+  controller: Constructor<any>,
+  routeInfo: RouteInfo,
+  module: Constructor<any>,
+  resolver: Resolver,
+  rosters: ModuleRosters,
+  classFilters: FilterRef[],
+): ExceptionFilter[] {
+  const methodFilters =
+    (Reflect.getMetadata(
+      METADATA_KEYS.filter,
+      controller.prototype,
+      routeInfo.name,
+    ) as FilterRef[] | undefined) ?? [];
+  const materialize = (ref: FilterRef) =>
+    typeof ref === "function"
+      ? (resolver.resolveClassInstance(
+          ref,
+          module,
+          rosters,
+          new Set(),
+        ) as ExceptionFilter)
+      : ref;
+  return [...methodFilters, ...classFilters].map(materialize);
+}
+
+/**
  * 实例化控制器，并把原型上登记的路由数组拍平成 RouteEntry（含前缀拼接后的完整路径）。
  * 守卫引用同时在此解析成实例（走 resolver 的完整 DI 链），请求期零解析开销。
  */
@@ -140,6 +175,7 @@ export function registerRoutes(
     );
     const classGuards = readList<GuardRef>(controller, METADATA_KEYS.guards);
     const classInterceptors = readList(controller, METADATA_KEYS.interceptors);
+    const classFilters = readList<FilterRef>(controller, METADATA_KEYS.filter);
     const prefix =
       (Reflect.getMetadata(METADATA_KEYS.controller, controller) as
         | string
@@ -176,6 +212,14 @@ export function registerRoutes(
           resolver,
           rosters,
           classInterceptors,
+        ),
+        filters: resolveFilters(
+          controller,
+          routeInfo,
+          module,
+          resolver,
+          rosters,
+          classFilters,
         ),
       };
     });
@@ -252,16 +296,51 @@ function once(fn: () => Promise<any>): () => Promise<any> {
 }
 
 /**
+ * 异常分类兜底（请求期）：按「方法级 → 类级 → 全局」询问 filter 链——
+ * 离业务近的先问（真 Nest 同款语义），@Catch 类型列表用 instanceof 匹配，
+ * 无参 @Catch() = catch-all 必命中。命中即执行并终结（一个异常只被一个 filter 处理）；
+ * 全链未命中落内置兜底——HttpError 自带语义化状态码（校验失败 400 等），其余 500。
+ */
+function handleException(
+  err: unknown,
+  ctx: Context,
+  filters: ExceptionFilter[],
+): void {
+  for (const filter of filters) {
+    const caught =
+      (Reflect.getMetadata(
+        METADATA_KEYS.catch,
+        filter.constructor,
+      ) as Constructor<Error>[] | undefined) ?? [];
+    if (caught.length === 0 || caught.some((t) => err instanceof t)) {
+      filter.catch(err, ctx);
+      return;
+    }
+  }
+  const status = err instanceof HttpError ? err.status : 500;
+  ctx.status = status;
+  ctx.body = {
+    code: status,
+    message: err instanceof Error ? err.message : String(err),
+  };
+}
+
+/**
  * 把路由表挂载为 Koa 中间件：解析 body → 按 method + path（含 :param）匹配分发。
- * handler 支持 async（await 后写入 ctx.body）；方法抛错统一兜底为 500 JSON。
+ * handler 支持 async（await 后写入 ctx.body）；方法抛错走 filter 链分类兜底。
  *
  * 守卫织入点：分发循环里、handler 调用前——框架独占调用权，无需任何代理。
  * 守卫实例已在启动期 resolveGuards 解析进 RouteEntry，请求期只做顺序检查。
  *
- * 执行顺序：中间件 → 守卫 → 拦截器（前置）→ 管道/DTO → handler → 拦截器（后置）。
+ * 执行顺序：中间件 → 守卫 → 拦截器（前置）→ 管道/DTO → handler → 拦截器（后置），
+ * 异常沿 Promise 链穿透汇入 filter 层（方法 → 类 → 全局）→ 内置兜底。
  * 中间件自行终结响应（如 CORS 预检 204）时短路：守卫与 handler 不执行。
  */
-export function mountRoutes(app: Koa, routes: RouteEntry[]): void {
+export function mountRoutes(
+  app: Koa,
+  routes: RouteEntry[],
+  globalFilters: ExceptionFilter[] = [],
+): void {
   app.use(bodyParser());
   app.use(async (ctx, next) => {
     // CORS 预检（OPTIONS + Access-Control-Request-Method）没有登记的 OPTIONS 路由，
@@ -311,13 +390,9 @@ export function mountRoutes(app: Koa, routes: RouteEntry[]): void {
         );
         ctx.body = result ?? {};
       } catch (err) {
-        // HttpError 自带语义化状态码（校验失败 400 等），其余兜底 500
-        const status = err instanceof HttpError ? err.status : 500;
-        ctx.status = status;
-        ctx.body = {
-          code: status,
-          message: err instanceof Error ? err.message : String(err),
-        };
+        // 异常分类兜底：本路由的 filter 链（方法 → 类）在前，全局 filter 殿后，
+        // 全穿透才落内置兜底（HttpError → status、其余 → 500）
+        handleException(err, ctx, [...entry.filters, ...globalFilters]);
       }
       return;
     }

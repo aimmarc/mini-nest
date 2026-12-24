@@ -1,11 +1,15 @@
 import Koa from "koa";
+import type { Server } from "node:http";
 import {
   Constructor,
+  ExceptionFilter,
   ExportedEntry,
+  FilterRef,
   ProviderDefinition,
   METADATA_KEYS,
   Token,
   MiniNestModule,
+  NestCreateOptions,
 } from "../types";
 import { Resolver } from "./resolver";
 import { assertModuleIntegrity } from "./integrity";
@@ -22,27 +26,131 @@ import { mountRoutes, registerRoutes } from "./router";
 import { MiddlewareConsumerImpl, MiddlewareBucket } from "./middleware";
 
 /**
- * Nest 执行器：启动期编排者。
+ * Nest 应用与执行器：对齐真 Nest 的应用形态 + 启动期编排。
  *
- * 管线：图扫描 → 名册预计算 → token 物化 → 路由注册 → 挂载 Koa。
+ * 装配管线：图扫描 → 名册预计算 → token 物化 → 生命周期启动钩子 → 路由注册 → 挂载 Koa → 就绪钩子。
  * 各阶段职责已按文件拆分——
  * - integrity.ts：铁律校验（scan 阶段消费）
  * - roster.ts：exports 展开（rosters 阶段消费）
  * - resolver.ts：DI 引擎（容器、名册、物化与依赖解析的状态与实现）
  * - router.ts：HTTP 层（路由注册、守卫解析、Koa 挂载）
- * 本文件只负责编排阶段顺序与持有各组件。
+ * 本文件只负责编排阶段顺序与持有各组件，listen/close/信号处理也收在这里——
+ * onApplicationBootstrap「尚未监听」与终止钩子「连接已关」两个契约都以框架独占
+ * listen/server 为前提，不能留给用户手工编排。
  */
 export class Nest {
+  /** HTTP 底座：新形态（Nest.create(根模块)）下由框架内部创建，use() 是用户唯一的触碰点 */
   app: Koa;
   /** 运行时 DI 引擎：容器与名册状态的唯一持有者 */
   readonly resolver = new Resolver();
+  /** 终止相钩子候选：启动遍历时收集（有 destroy 类方法的实例），close() 逆序调用 */
+  destroyHooks: any[] = [];
+  /** 监听后的 Node http.Server：优雅下线的 server.close() 依赖它 */
+  private server?: Server;
+  /** 新形态的根模块：listen() 内部自动触发装配 */
+  private rootModule?: Constructor<any>;
+  /** 装配完成标记：execute 只允许跑一次（listen 内部触发 + 手动触发防重） */
+  private executed = false;
+  private readonly shutdownHooks: boolean;
+  /** 应用就绪钩子候选：runLifecycleHooks 收集，mountRoutes 之后触发 */
+  private bootstrapHooks: any[] = [];
+  /** 全局 filter 类引用/实例：启动期按根模块语境物化成实例桶 */
+  private readonly globalFilterRefs: FilterRef[];
+  /** 全局 filter 实例桶：mountRoutes 的异常兜底消费（局部 filter 之后殿后询问） */
+  private globalFilters: ExceptionFilter[] = [];
 
-  constructor(app: Koa) {
+  constructor(app: Koa, options: NestCreateOptions = {}) {
     this.app = app;
+    this.shutdownHooks = options.shutdownHooks ?? false;
+    this.globalFilterRefs = options.globalFilters ?? [];
+  }
+
+  /**
+   * 对齐真 Nest 的入口形态：Nest.create(根模块) —— Koa 底座在框架内部创建
+   * （用户碰不到 Express 是真 Nest 的常态），生命周期与监听全由框架接管。
+   * 兼容旧形态：传 Koa 实例 → 底座由用户持有，execute 手动触发（测试用）。
+   */
+  static create(
+    appOrRoot: Koa | Constructor<any>,
+    options: NestCreateOptions = {},
+  ): Nest {
+    if (typeof appOrRoot === "function") {
+      const nest = new this(new Koa(), options);
+      nest.rootModule = appOrRoot;
+      return nest;
+    }
+    return new this(appOrRoot, options);
+  }
+
+  /** 底座层中间件透传：Koa 原生洋葱逻辑（日志/计时/压缩）挂在路由分发之外 */
+  use(middleware: Koa.Middleware): this {
+    this.app.use(middleware);
+    return this;
+  }
+
+  /**
+   * 对齐真 Nest 的启动序列：装配 → 应用就绪钩子 → 监听。
+   * server 由框架持有——优雅下线（close）依赖它；listening 前的一切失败都在这里抛。
+   */
+  async listen(port: number): Promise<Server> {
+    if (this.server) {
+      throw new Error("listen 已调用：一个应用实例只能监听一次");
+    }
+    if (this.rootModule && !this.executed) {
+      await this.execute(this.rootModule);
+    }
+    if (!this.executed) {
+      throw new Error(
+        "listen() 前必须完成装配：请用 Nest.create(根模块) 创建，或先手动 execute()",
+      );
+    }
+    this.server = this.app.listen(port);
+    if (this.shutdownHooks) this.enableShutdownHooks();
+    return this.server;
+  }
+
+  /**
+   * 优雅下线（对齐 Nest 终止序列，顺序为启动的镜像）：
+   * onModuleDestroy → beforeApplicationShutdown(signal) → server.close() → onApplicationShutdown(signal)
+   */
+  async close(signal?: string): Promise<void> {
+    for (const inst of [...this.destroyHooks].reverse()) {
+      if (typeof inst?.onModuleDestroy === "function") {
+        await inst.onModuleDestroy();
+      }
+    }
+    for (const inst of [...this.destroyHooks].reverse()) {
+      if (typeof inst?.beforeApplicationShutdown === "function") {
+        await inst.beforeApplicationShutdown(signal);
+      }
+    }
+    if (this.server) {
+      // server.close 只停止接新请求，等在途请求收尾后回调——优雅下线的语义根基
+      await new Promise<void>((resolve) => this.server!.close(() => resolve()));
+    }
+    for (const inst of [...this.destroyHooks].reverse()) {
+      if (typeof inst?.onApplicationShutdown === "function") {
+        await inst.onApplicationShutdown(signal);
+      }
+    }
+  }
+
+  /** 终止信号监听：收到 SIGTERM/SIGINT 走完整终止序列后退出进程 */
+  private enableShutdownHooks(): void {
+    const shutdown = (signal: string) => {
+      void this.close(signal).then(() => process.exit(0));
+    };
+    process.once("SIGTERM", () => shutdown("SIGTERM"));
+    process.once("SIGINT", () => shutdown("SIGINT"));
   }
 
   /** 入口：从根模块沿 imports 走全图 → 预解析异步 factory → 预计算名册 → 收集路由 → 挂载 Koa */
   async execute(root: Constructor<any>) {
+    if (this.executed) {
+      throw new Error(
+        "execute 只允许执行一次（Nest.create(根模块) + listen() 会自动触发装配）",
+      );
+    }
     // 阶段一：图扫描（容器登记 + 铁律校验 + global 发现）
     const visited = new Set<Constructor<any>>();
     const globalEntries: ExportedEntry[] = [];
@@ -54,7 +162,19 @@ export class Nest {
 
     // 阶段三：全图 token 定义物化（先 useFactory 后 useClass）
     await this.prepareFactories(modules);
-
+    await this.runLifecycleHooks(modules);
+    // 全局 filter：按根模块语境物化（类引用走 DI 链——可见性/注入/单例与守卫同规则，
+    // 实例直用）。放在生命周期之后：filter 构造器注入的依赖此时已全部就绪
+    this.globalFilters = this.globalFilterRefs.map((ref) =>
+      typeof ref === "function"
+        ? (this.resolver.resolveClassInstance(
+            ref as Constructor<ExceptionFilter>,
+            root,
+            this.resolver.collectRosters(root),
+            new Set(),
+          ) as ExceptionFilter)
+        : ref,
+    );
     const { localMiddleware, globalMiddleware } =
       this.collectMiddleware(modules);
     // 阶段四：路由注册 + 挂载（HTTP 层）
@@ -71,7 +191,14 @@ export class Nest {
         ),
       )
       .flat();
-    mountRoutes(this.app, routes);
+    mountRoutes(this.app, routes, this.globalFilters);
+    // 阶段五：应用就绪钩子——全部就绪、尚未监听（listen 在 execute 之后才发生）
+    for (const inst of this.bootstrapHooks) {
+      if (typeof inst.onApplicationBootstrap === "function") {
+        await inst.onApplicationBootstrap();
+      }
+    }
+    this.executed = true;
   }
 
   /**
@@ -186,6 +313,58 @@ export class Nest {
   }
 
   /**
+   * 按 provider 定义形态确保实例存在（生命周期阶段的核心动作）：
+   * 容器是惰性的——没人注入的 provider 到启动为止从未实例化过，钩子会漏跑，
+   * 所以这里对每种形态都强制物化（全部走缓存，已实例化的直接命中）。
+   */
+  private async resolveProviderInstance(
+    def: any,
+    module: Constructor<any>,
+  ): Promise<any> {
+    if (typeof def === "function") {
+      // ① 类引用形态：走容器缓存——已实例化的直接拿，没实例化的此刻强制物化
+      return this.resolver.resolveClassInstance(
+        def,
+        module,
+        this.resolver.collectRosters(module),
+        new Set(),
+      );
+    }
+    if ("useValue" in def) {
+      return def.useValue; // ② 值 provider：无实例无钩子
+    }
+    if ("useFactory" in def) {
+      // ③ 工厂形态：prepareFactories 已物化 → 容器缓存命中
+      return this.resolver.resolveFactory(def.provide, module, new Set());
+    }
+    return null;
+  }
+
+  // execute() 管线：prepareFactories 之后、collectMiddleware 之前
+  private async runLifecycleHooks(modules: Constructor<any>[]) {
+    // modules 已是扫描图顺序（最深层先、根最后）——启动相顺序即此序，终止相取镜像
+    for (const module of modules) {
+      const providers = readList(module, METADATA_KEYS.providers);
+      for (const def of providers) {
+        const inst: any = await this.resolveProviderInstance(def, module); // ① 确保实例化
+        if (typeof inst?.onModuleInit === "function") {
+          await inst.onModuleInit(); // ② ③ 约定方法检测 + await——可延迟启动
+        }
+        if (typeof inst?.onApplicationBootstrap === "function") {
+          this.bootstrapHooks.push(inst);
+        }
+        if (
+          typeof inst?.onModuleDestroy === "function" ||
+          typeof inst?.beforeApplicationShutdown === "function" ||
+          typeof inst?.onApplicationShutdown === "function"
+        ) {
+          this.destroyHooks.push(inst);
+        }
+      }
+    }
+  }
+
+  /**
    * 启动期异步物化：遍历全图模块，把所有 token 定义条目递归解析入库。
    *
    * - 异步边界被限制在启动阶段：消费期解析链保持同步，构造器拿到的永远是解析完的值
@@ -245,9 +424,5 @@ export class Nest {
       local: [],
       global: [],
     });
-  }
-
-  static create(app: Koa) {
-    return new this(app);
   }
 }

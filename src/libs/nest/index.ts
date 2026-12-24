@@ -24,5 +24,6 @@ export { applyPipes } from "./core/pipes";
 
 export * from "./aop/guards";
 export * from "./aop/interceptor";
+export * from "./aop/filter";
 
 export * from "./config/module";

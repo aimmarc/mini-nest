@@ -27,6 +27,7 @@ import mysqlConfig from "./config/mysql.config";
 import { DBModule } from "./modules/database/db.module";
 import { CorsMiddleware } from "./middleware/cors.middleware";
 import { TransformInterceptor } from "./modules/interceptor/transform.interceptor";
+import { AllExceptionsFilter } from "./modules/filter/all-exceptions.filter";
 
 @Module({
   controllers: [AppController],
@@ -35,6 +36,7 @@ import { TransformInterceptor } from "./modules/interceptor/transform.intercepto
     ControllerGuard,
     CorsMiddleware,
     TransformInterceptor,
+    AllExceptionsFilter, // 全局 filter 类引用走 DI：可见性铁律要求登记在根模块 providers
     {
       provide: "test_value",
       useValue: "123",
