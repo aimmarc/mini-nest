@@ -7,6 +7,7 @@ import {
   FilterRef,
   ProviderDefinition,
   METADATA_KEYS,
+  Scope,
   Token,
   MiniNestModule,
   NestCreateOptions,
@@ -15,6 +16,7 @@ import { Resolver } from "./resolver";
 import { assertModuleIntegrity } from "./integrity";
 import { expandExports } from "./roster";
 import {
+  effectiveScope,
   isDynamicModule,
   isGlobal,
   isModule,
@@ -191,7 +193,7 @@ export class Nest {
         ),
       )
       .flat();
-    mountRoutes(this.app, routes, this.globalFilters);
+    mountRoutes(this.app, routes, this.resolver, this.globalFilters);
     // 阶段五：应用就绪钩子——全部就绪、尚未监听（listen 在 execute 之后才发生）
     for (const inst of this.bootstrapHooks) {
       if (typeof inst.onApplicationBootstrap === "function") {
@@ -346,6 +348,12 @@ export class Nest {
     for (const module of modules) {
       const providers = readList(module, METADATA_KEYS.providers);
       for (const def of providers) {
+        // 请求级/瞬态 provider 跳过急切通道：它们没有「启动期」——强制实例化
+        // 只会造出 ctx=undefined 的半实例污染单例容器（请求级实例的物化时刻
+        // 在请求帧内，由 resolveForRequest 负责；其启动期钩子语义随 v1 暂缺）
+        if (typeof def === "function" && effectiveScope(def) !== Scope.DEFAULT) {
+          continue;
+        }
         const inst: any = await this.resolveProviderInstance(def, module); // ① 确保实例化
         if (typeof inst?.onModuleInit === "function") {
           await inst.onModuleInit(); // ② ③ 约定方法检测 + await——可延迟启动

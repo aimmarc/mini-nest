@@ -1,12 +1,16 @@
+import { Context } from "koa";
 import {
   Constructor,
   METADATA_KEYS,
   ModuleRosters,
   ProviderDefinition,
+  REQUEST,
+  ReqCtx,
+  Scope,
   Token,
 } from "../types";
 import { ModuleContainer } from "../ioc/container";
-import { assertParamType, findDefinition, readProviders } from "./metadata";
+import { assertParamType, effectiveScope, findDefinition, readProviders } from "./metadata";
 
 /**
  * 运行时 DI 引擎：token 物化（useValue / useFactory / useClass / useExisting）
@@ -137,9 +141,17 @@ export class Resolver {
       return definition.useFactory(...deps);
     }
 
-    // useClass：实例化实现类（类依赖按 owner 可见性走同步递归解析链）
+    // useClass：实例化实现类（类依赖按 owner 可见性走同步递归解析链）。
+    // 非 DEFAULT 实现类 fail-fast：token 物化只发生在启动期，请求级实现类
+    // 物化出来的单例会让 scope 声明沦为谎言（每请求重建永远不发生）
     if ("useClass" in definition) {
       const impl = definition.useClass;
+      if (effectiveScope(impl) !== Scope.DEFAULT) {
+        throw new Error(
+          `useClass 指向非 DEFAULT 作用域的实现类 ${impl.name} —— ` +
+            `token 形态暂不支持请求级/瞬态实现（请改用类 provider 登记方式）`,
+        );
+      }
       return new impl(...this.resolveDependencies(impl, owner));
     }
 
@@ -194,12 +206,16 @@ export class Resolver {
    * @param target 当前要解析依赖的类（入口通常是 Controller，递归中是 Provider）
    * @param module 发起解析的模块 —— 可见性名册的判定语境
    * @param chain 当前"装配中"的类链（已 new 但未 new 完），用于检测循环依赖
+   * @param reqCtx 请求期物化上下文（可选）——启动期调用链不携带；请求期由
+   *   resolveForRequest 注入。它随递归逐层下行，直到最深处的参数位：
+   *   REQUEST token 拆包投递 ctx，请求级类查 per-request cache
    * @returns 实参数组 —— 按构造器参数顺序排列的依赖实例
    */
   resolveDependencies(
     target: Constructor<any>,
     module: Constructor<any>,
     chain: Set<Constructor<any>> = new Set(),
+    reqCtx?: ReqCtx,
   ): any[] {
     if (!target) return [];
     if (chain.has(target))
@@ -215,6 +231,18 @@ export class Resolver {
     return (
       paramTypes?.map((provider, index) => {
         const explicitToken = injectTokens.get(index);
+        // ① 框架保留 token 最先拦截：REQUEST 不查任何名册——它的值不在容器里，
+        //    在请求现场。reqCtx 是递归「随行行李」，行至此处拆包投递 ctx；
+        //    启动期调用链不携带 reqCtx → 撞上即 fail-fast（单例注入 REQUEST 被堵死）
+        if (explicitToken === REQUEST) {
+          if (!reqCtx) {
+            throw new Error(
+              `${target.name} 注入了 REQUEST —— 请求上下文只在请求期物化的类中存在。` +
+                `请把消费方声明为 @Injectable({ scope: Scope.REQUEST })`,
+            );
+          }
+          return reqCtx.ctx;
+        }
         if (explicitToken !== undefined) {
           return this.resolveToken(explicitToken, target, module);
         }
@@ -231,7 +259,14 @@ export class Resolver {
         }
         // global 与普通导出走同一条路：名册里已含 global 条目（owner 记声明方），
         // locateOwner 命中后自动切换缓存与递归上下文，无需特判
-        return this.resolveProvider(provider, module, rosters, chain, target);
+        return this.resolveProvider(
+          provider,
+          module,
+          rosters,
+          chain,
+          target,
+          reqCtx,
+        );
       }) || []
     );
   }
@@ -290,6 +325,7 @@ export class Resolver {
    * @param rosters 消费方模块的可见性名册
    * @param chain 祖先装配链（不含 provider 本身）
    * @param target 类解析链的根
+   * @param reqCtx 请求期物化上下文（透传给 resolveClassInstance）
    */
   private resolveProvider(
     provider: Constructor<any>,
@@ -297,27 +333,40 @@ export class Resolver {
     rosters: ModuleRosters,
     chain: Set<Constructor<any>>,
     target: Constructor<any>,
+    reqCtx?: ReqCtx,
   ): any {
     return this.resolveClassInstance(
       provider,
       module,
       rosters,
       new Set([...chain, target]),
+      reqCtx,
     );
   }
 
   /**
-   * 类实例化的公共底层：归属定位 → 可见性校验 → 缓存命中或实例化。
+   * 类实例化的公共底层：归属定位 → 可见性校验 → 按 scope 分流。
    *
    * chain 为"装配中"的祖先链（不含 provider 本身），是否加入根标记由调用方决定：
    * 构造器依赖链有根（Controller）时加入；token 物化入口（useClass / useExisting
    * 指向类）没有类祖先，从空链起——绕回检测交给 resolveDependencies 的递归路径。
+   *
+   * scope 分流（分流依据是物化时刻，而非取值方式）：
+   * - REQUEST：请求期通道——per-request cache 查/建（「请求内同一」的机制根基），
+   *   启动期撞上（reqCtx 缺省）即传染性 fail-fast；
+   * - TRANSIENT：每次注入都现场 new、不进任何仓（共享边界的最小档）——
+   *   单例消费方在启动期物化（reqCtx 缺省）时撞上即 fail-fast：单例构造一次，
+   *   字段里钉死的「瞬态」实例从此不再新建，承诺被消费方生命周期吃掉；
+   *   请求期消费链（reqCtx 在场）合法——每个注入点一个新实例；
+   * - DEFAULT：现有单例路径，行为与 reqCtx 无关（reqCtx 随行但不消费——
+   *   单例子树里可能有其他参数位需要它）。
    */
   resolveClassInstance(
     provider: Constructor<any>,
     module: Constructor<any>,
     rosters: ModuleRosters,
     chain: Set<Constructor<any>>,
+    reqCtx?: ReqCtx,
   ): any {
     const { container, contextModule } = this.locateOwner(
       provider,
@@ -327,15 +376,86 @@ export class Resolver {
 
     this.assertVisible(provider, module, rosters);
 
-    const cachedInstance = container.get(provider);
+    const scope =
+      (Reflect.getMetadata(METADATA_KEYS.injectableScope, provider) as
+        | Scope
+        | undefined) ?? Scope.DEFAULT;
 
-    const instance =
-      cachedInstance ??
-      new provider(...this.resolveDependencies(provider, contextModule, chain));
-    if (!cachedInstance) {
-      container.append(provider, instance);
+    if (scope === Scope.TRANSIENT) {
+      if (!reqCtx) {
+        throw new Error(
+          `${provider.name} 声明了 TRANSIENT 作用域，无法在启动期物化。\n` +
+            `瞬态实例每次注入都新建——单例消费方的构造器只跑一次，` +
+            `字段里钉死的实例会让瞬态承诺失效。` +
+            `请把消费方声明为请求级（@Injectable({ scope: Scope.REQUEST })）` +
+            `或将瞬态依赖下沉到请求期物化的链路中`,
+        );
+      }
+      // 请求期通道：每个注入点现场 new、不查不写任何 cache——
+      // 即使同一请求内两处注入同一瞬态类，拿到的也是两个独立实例
+      return new provider(
+        ...this.resolveDependencies(provider, contextModule, chain, reqCtx),
+      );
     }
+    if (scope === Scope.REQUEST) {
+      // 启动期单例物化链撞上请求级：传染性 fail-fast——单例在启动期创建，
+      // 那时没有请求，构造器参数里不可能注入请求级实例；undefined 占位
+      // 是永久残缺，明确报错逼用户在源头处理
+      if (!reqCtx) {
+        throw new Error(
+          `${provider.name} 是请求级 provider（scope: REQUEST），无法在启动期物化。\n` +
+            `—— 单例 provider 依赖了它：请求级实例只能被请求级消费者引用，` +
+            `请把消费方声明为 @Injectable({ scope: Scope.REQUEST })，或将请求级依赖下沉到 controller 层；\n` +
+            `—— AOP 层（守卫/拦截器/过滤器/中间件）的请求级作用域暂不支持`,
+        );
+      }
+      // 请求期通道：per-request cache 查/建——同一请求内多处注入拿到同一实例
+      //（同一性承诺），跨请求 cache 随请求帧丢弃、必然重建（生命周期承诺）
+      if (reqCtx.cache.has(provider)) return reqCtx.cache.get(provider);
+      const instance = new provider(
+        ...this.resolveDependencies(provider, contextModule, chain, reqCtx),
+      );
+      reqCtx.cache.set(provider, instance);
+      return instance;
+    }
+
+    // DEFAULT 单例路径：命中缓存直接返回（终态）；未命中才构造 + 入 owner 容器
+    const cachedInstance = container.get(provider);
+    if (cachedInstance !== undefined) return cachedInstance;
+    const instance = new provider(
+      ...this.resolveDependencies(provider, contextModule, chain, reqCtx),
+    );
+    container.append(provider, instance);
     return instance;
+  }
+
+  /**
+   * 请求期物化入口：请求级 controller 及其请求级子树在请求帧内现场建树。
+   *
+   * 与启动期通道是同一个递归（resolveDependencies）——区别只在驱动方式：
+   * 带 reqCtx → REQUEST token 返回 ctx、请求级类查 per-request cache；
+   * 不带 → 现有单例路径（启动期）。per-request cache 挂在本方法局部作用域，
+   * 天然实现「请求结束即弃」，无需任何清理逻辑。
+   *
+   * 顶层 controller 直接构造，不走 resolveClassInstance——与启动期 DEFAULT
+   * controller 的 `new controller(...resolveDependencies(...))` 完全对称：
+   * controller 的合法性由 @Module 的 controllers 声明保证（assertVisible
+   * 校验的是 providers 名册，controller 不在其中）；构造器参数的可见性与
+   * scope 分流由 resolveDependencies 递归逐位把关。实例不进任何容器——
+   * 它的生命周期就是本次请求帧。
+   *
+   * @param cls 请求级 controller 类引用（路由表 deferred 条目存的配方）
+   * @param module controller 归属模块（可见性判定语境）
+   * @param ctx 当前请求的 Koa 上下文（REQUEST token 的投递源）
+   */
+  resolveForRequest(
+    cls: Constructor<any>,
+    module: Constructor<any>,
+    ctx: Context,
+  ): any {
+    this.collectRosters(module); // 不变量守卫：模块必须已登记名册
+    const reqCtx: ReqCtx = { ctx, cache: new Map() };
+    return new cls(...this.resolveDependencies(cls, module, new Set(), reqCtx));
   }
 
   /**

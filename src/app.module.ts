@@ -28,6 +28,8 @@ import { DBModule } from "./modules/database/db.module";
 import { CorsMiddleware } from "./middleware/cors.middleware";
 import { TransformInterceptor } from "./modules/interceptor/transform.interceptor";
 import { AllExceptionsFilter } from "./modules/filter/all-exceptions.filter";
+import { RequestModule } from "./modules/request/request.module";
+import { TransientModule } from "./modules/transient/transient.module";
 
 @Module({
   controllers: [AppController],
@@ -63,6 +65,8 @@ import { AllExceptionsFilter } from "./modules/filter/all-exceptions.filter";
   ],
   imports: [
     UserModule,
+    RequestModule, // scope 使用样本：REQUEST scope / REQUEST token / 请求内同一
+    TransientModule, // scope 使用样本：TRANSIENT scope / 每注入点新实例 / 写入隔离
     LoggerModule,
     ConfigModule.forRoot({
       isGlobal: true,

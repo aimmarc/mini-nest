@@ -1,6 +1,6 @@
 # mini-nest
 
-从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、动态模块、配置体系、路由装饰器、守卫与参数管道、类中间件、拦截器、异常过滤器、生命周期钩子、循环依赖检测。
+从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、动态模块、配置体系、路由装饰器、守卫与参数管道、类中间件、拦截器、异常过滤器、生命周期钩子、注入作用域、循环依赖检测。
 
 ## 快速开始
 
@@ -24,6 +24,15 @@ curl -X POST http://localhost:3000/app/postTest \
 curl -X OPTIONS http://localhost:3000/app/postTest \
      -H "Origin: http://localhost:5173" \
      -H "Access-Control-Request-Method: POST" -i
+
+# 注入作用域：REQUEST 每请求重建 + 请求内同一（count 与 viaService 恒相等）
+curl -H "x-trace-id: abc-123" http://localhost:3000/request/trace
+curl http://localhost:3000/request/count   # 连续请求 count 恒为 1
+
+# TRANSIENT：每个注入点新实例（direct 与 viaService 互不可见）
+curl -X POST http://localhost:3000/transient/rows \
+     -H "content-type: application/json" -d '{"row":"商品A"}'
+curl http://localhost:3000/transient/ids   # same 恒为 false
 ```
 
 > ⚠️ `emitDecoratorMetadata` 只有 `tsc` 支持（esbuild / tsx 均不支持），所以本项目用 `tsc` 编译后运行，不要换打包器。
@@ -35,8 +44,8 @@ curl -X OPTIONS http://localhost:3000/app/postTest \
 | `@Controller` / `@Controller('/users')` | 类 | 双形态：直接用或工厂用均可 |
 | `@Get/@Post/@Put/@Delete/@Patch` | 方法 | 登记路由（数组追加，多方法互不覆盖），并包装方法以解析参数 |
 | `@Param/@Query/@Body/@Headers` | 参数 | 声明式取值：从 `ctx.params / query / request.body / headers` 按参数位置注入；支持无 key 整体取值与第二参数挂管道 |
-| `@Injectable()` | 类 | 标记可注入（收集由 `design:paramtypes` 反射完成） |
-| `@Inject('TOKEN')` | 参数 | 按自定义 token 注入（string / symbol / class），优先于构造器类型反射 |
+| `@Injectable()` | 类 | 标记可注入（收集由 `design:paramtypes` 反射完成）；选项对象 `{ scope: Scope.REQUEST / TRANSIENT }` 声明注入作用域（缺省 DEFAULT 单例） |
+| `@Inject('TOKEN')` | 参数 | 按自定义 token 注入（string / symbol / class），优先于构造器类型反射；`@Inject(REQUEST)` 为框架保留 token——请求期由框架注入当前 Koa ctx |
 | `@Module({...})` | 类 | IoC 登记边界：controllers + providers + imports + exports |
 | `@Global()` | 类 | 全局模块：豁免消费方 imports，向所有模块开放 exports |
 | `@UseGuards(...)` | 类/方法 | 准入守卫：类引用（走 DI 实例化）或实例双形态，顺序执行 + 短路拒绝 |
@@ -68,6 +77,7 @@ await app.close();                   // destroy 逆序 → beforeShutdown → se
 - **拦截器**：`@UseInterceptors` 类级/方法级叠加，`intercept(ctx, next)` 环绕式——`next` 是"下游启动器"（闭包直接调 handler，`await next()` 即 handler 结果），`reduceRight` 嵌套成洋葱链，注册顺序 = 外层到内层；`once` 防呆禁重复调用；请求期位于守卫之后管道之前，可做响应格式化 / 缓存 / 日志（样本 `TransformInterceptor` 统一 `{ data }` 包装）
 - **异常过滤器**：`@Catch(...types)` 空参 = catch-all、有参 = `instanceof` 分类匹配；`@UseFilters` 方法级/类级挂载（类引用走 DI 物化，构造器注入可用），询问顺序**方法级 → 类级 → 全局殿后**（数组序即询问序，命中即终结），全穿透落内置兜底（`HttpError` → 状态码，其余 500）；`Nest.create` 选项 `globalFilters` 注册全局 filter（类引用也要求登记 providers，可见性 fail-fast）；中间件层抛出的异常只有全局 filter 能接
 - **生命周期钩子**：`onModuleInit / onApplicationBootstrap / onModuleDestroy / beforeApplicationShutdown / onApplicationShutdown` 五钩子，约定方法名 + prototype 检测（无装饰器）；启动沿模块图深度序逐个 `await`，关闭逆序；启动期强制实例化所有 providers（孤岛 provider 钩子才能跑，急切模型 fail-fast）；`Nest.create(…, { shutdownHooks: true })` 接管 SIGTERM/SIGINT 优雅下线
+- **注入作用域**：`Scope.DEFAULT`（全站单例）/ `Scope.REQUEST`（每请求重建 + 请求内同一）/ `Scope.TRANSIENT`（每个注入点新实例、零共享）。启动期 `effectiveScope` 沿 `design:paramtypes` 元数据递归探测**传染**——子树含非 DEFAULT 的 controller 自动转为 deferred 配方（路由表只存类引用），请求命中时 `resolveForRequest` 带着随行包裹（ctx + per-request cache）现场建树，请求帧结束实例随 GC 消亡；`@Inject(REQUEST)` 在请求期被框架投递当前 ctx，启动期撞上即 fail-fast；**单例依赖请求级/瞬态、AOP 层声明非 DEFAULT、`useClass` 指向非 DEFAULT** 全部启动期报错（比真 Nest 的静默降级更严格）。样本：`modules/request`（REQUEST token + 请求内同一）、`modules/transient`（注入点隔离）
 - **配置模块**：`ConfigModule.forRoot` + `ConfigService`——dotenv 加载 `.env`（先命中先用，环境变量不覆盖已有）、`registerAs` 命名空间折叠、点路径 `get`、进程内缓存；`isGlobal: true` 全局可注入
 - **数据库接入（Prisma）**：`DBModule.forRootAsync` 的 useFactory 注入 ConfigService 取值，经 driver adapter（`@prisma/adapter-mariadb`）构造 `PrismaClient` 单例——Prisma 7 无内置引擎，连接参数与池策略全部走 adapter；`$queryRaw` 作复杂 SQL 逃生舱
 - **循环依赖检测**：`chain` 集合贯穿递归，报错带完整链条（`A → B → A`）
@@ -117,6 +127,8 @@ src/
 │   ├── guard/               #   ControllerGuard（守卫样本：类作 token + @Inject 注入）
 │   ├── interceptor/         #   transform.interceptor.ts（响应统一包装样本）
 │   ├── filter/              #   all-exceptions.filter.ts（全局 catch-all 兜底样本）
+│   ├── request/             #   REQUEST scope 样本：request.provider（@Inject(REQUEST) 注 ctx）、request-cache（无 ctx 的请求级）、request-context.service（验证请求内同一）、controller + module
+│   ├── transient/           #   TRANSIENT scope 样本：import-context（瞬态批次缓冲）、import.service（第二注入点）、controller + module
 │   ├── cache/               #   redis.providers（useFactory / useClass token 装配样本）
 │   └── database/            #   db.module（PrismaClient 经 driver adapter 装配）/ db.repository（ORM 数据访问层）/ db.controller（CRUD 演示端点）/ db.dto
 ├── tests/                   # node:test 用例（模块隔离 / global / token / 守卫 / 校验 / 管道 / 拦截器 / 过滤器 / 生命周期）
@@ -155,6 +167,7 @@ src/
 - 守卫：`@UseGuards` 类级/方法级叠加，类引用走 DI 解析、实例直用，请求期顺序执行 + 短路 403
 - 拦截器：`@UseInterceptors` 类级/方法级叠加，`intercept(ctx, next)` 环绕式（`await next()` 两切点：前置取请求、后置拿响应可改写），`reduceRight` 嵌套洋葱链 + `once` 防呆；类引用走 DI 物化，样本 `TransformInterceptor` 响应格式化
 - 异常过滤器：`@Catch` 分类（空参 catch-all）/ `@UseFilters` 方法级 → 类级 → 全局三级注册，方法级最先问、全局殿后，命中即终结；全穿透落内置兜底（HttpError 状态码 / 500）；全局 filter 经 `Nest.create` 选项注册，样本 `AllExceptionsFilter`
+- 注入作用域：`Scope.DEFAULT / REQUEST / TRANSIENT` 三档语义齐备——请求级靠 deferred 配方 + 请求期 `resolveForRequest` 现场建树（per-request cache 保证请求内同一），瞬态每注入点现场 new 不进任何仓；启动期 `effectiveScope` 元数据探测承担传染判定与 fail-fast（单例撞请求级、AOP 请求级、useClass 非 DEFAULT 全部启动报错，无静默降级）；`@Inject(REQUEST)` 框架保留 token 请求期投递 Koa ctx
 - 参数管道：参数位第二参挂 pipe（`@Query("key", pipe)` / `@Query(pipe)`），转换先于校验，转换失败抛 400
 - 参数校验：无 key 参数位接 DTO（body / query / param 三通道），`class-validator` + `class-transformer`，失败聚合文案抛 `HttpError(400)`
 - executor 按职责拆分：编排 / DI 引擎 / HTTP / 校验 / 管道 / 元数据 / 铁律 / 名册 八个模块
@@ -171,7 +184,7 @@ src/
 
 - [ ] multi providers：同 token 多值聚合（`useValue` 之外的 `@Inject` 数组语义）
 - [ ] 循环依赖解析：`forwardRef` 占位实例 + 延迟解引用（当前只做检测）
-- [ ] 作用域：请求级实例（request scope）、`@Optional()` 可选依赖
+- [ ] `@Optional()` 可选依赖（token 缺失注入 undefined，integrity 放行）
 - [ ] 全局注册 token 化：`APP_INTERCEPTOR` / `APP_FILTER` 聚合 provider（当前经 `Nest.create` 选项表达）
 - [ ] 静态资源、响应序列化约定
 

@@ -14,9 +14,10 @@ import {
   RouteEntry,
   RouteInfo,
   METADATA_KEYS,
+  Scope,
 } from "../types";
 import { Resolver } from "./resolver";
-import { readList } from "./metadata";
+import { effectiveScope, readList } from "./metadata";
 import { HttpError } from "./validator";
 import { forwardMiddleware, MiddlewareBucket } from "./middleware";
 
@@ -154,6 +155,13 @@ function resolveFilters(
 /**
  * 实例化控制器，并把原型上登记的路由数组拍平成 RouteEntry（含前缀拼接后的完整路径）。
  * 守卫引用同时在此解析成实例（走 resolver 的完整 DI 链），请求期零解析开销。
+ *
+ * scope 分流（探测先于物化——先 new 再回退会留下构造器副作用）：
+ * - effectiveScope 为 DEFAULT：现有路径，启动期物化实例进路由表；
+ * - 子树传染出 REQUEST：deferred——路由表只存配方（类引用 + 归属模块），
+ *   请求期由 mountRoutes 调 resolveForRequest 现场建树，实例随请求帧生灭。
+ *   守卫/拦截器/过滤器仍是启动期解析（请求级 AOP 会在 resolveClassInstance
+ *   处 fail-fast，见 resolver 的错误信息）。
  */
 export function registerRoutes(
   controllers: Constructor<any>[] = [],
@@ -170,9 +178,10 @@ export function registerRoutes(
   const buckets = [...middlewares.global, ...middlewares.local];
   const materialized = new Map<MiddlewareRegistration, MiddlewareHandler[]>();
   return controllers.flatMap((controller) => {
-    const target = new controller(
-      ...resolver.resolveDependencies(controller, module),
-    );
+    const deferred = effectiveScope(controller) !== Scope.DEFAULT;
+    const target = deferred
+      ? undefined
+      : new controller(...resolver.resolveDependencies(controller, module));
     const classGuards = readList<GuardRef>(controller, METADATA_KEYS.guards);
     const classInterceptors = readList(controller, METADATA_KEYS.interceptors);
     const classFilters = readList<FilterRef>(controller, METADATA_KEYS.filter);
@@ -188,6 +197,9 @@ export function registerRoutes(
       const url = joinPath(prefix, routeInfo.url);
       return {
         target,
+        deferred,
+        controllerClass: controller,
+        ownerModule: module,
         routeInfo,
         url,
         guards: resolveGuards(
@@ -308,10 +320,9 @@ function handleException(
 ): void {
   for (const filter of filters) {
     const caught =
-      (Reflect.getMetadata(
-        METADATA_KEYS.catch,
-        filter.constructor,
-      ) as Constructor<Error>[] | undefined) ?? [];
+      (Reflect.getMetadata(METADATA_KEYS.catch, filter.constructor) as
+        | Constructor<Error>[]
+        | undefined) ?? [];
     if (caught.length === 0 || caught.some((t) => err instanceof t)) {
       filter.catch(err, ctx);
       return;
@@ -332,6 +343,10 @@ function handleException(
  * 守卫织入点：分发循环里、handler 调用前——框架独占调用权，无需任何代理。
  * 守卫实例已在启动期 resolveGuards 解析进 RouteEntry，请求期只做顺序检查。
  *
+ * 请求级物化切点：deferred 条目（请求级 controller）在此现场建树——
+ * 此刻 Koa 的 ctx 早已创建完毕，「ctx 存在早于请求级物化」天然成立；
+ * per-request cache 由 resolveForRequest 局部持有，请求结束引用丢弃。
+ *
  * 执行顺序：中间件 → 守卫 → 拦截器（前置）→ 管道/DTO → handler → 拦截器（后置），
  * 异常沿 Promise 链穿透汇入 filter 层（方法 → 类 → 全局）→ 内置兜底。
  * 中间件自行终结响应（如 CORS 预检 204）时短路：守卫与 handler 不执行。
@@ -339,10 +354,11 @@ function handleException(
 export function mountRoutes(
   app: Koa,
   routes: RouteEntry[],
+  resolver: Resolver,
   globalFilters: ExceptionFilter[] = [],
 ): void {
   app.use(bodyParser());
-  app.use(async (ctx, next) => {
+  app.use(async (ctx) => {
     // CORS 预检（OPTIONS + Access-Control-Request-Method）没有登记的 OPTIONS 路由，
     // 忽略 method 借道命中同路径 entry，把应答权交给中间件
     const isPreflight =
@@ -354,6 +370,15 @@ export function mountRoutes(
       if (!params) continue;
       // 与 @koa/router 同一约定：路径参数挂到 ctx.params 供 @Param 取用
       (ctx as any).params = params;
+      // 请求级 controller：deferred 配方在此兑现——per-request cache 随本次
+      // 分发的局部作用域生灭；单例 controller 直接用启动期物化的实例
+      const target =
+        entry.target ??
+        resolver.resolveForRequest(
+          entry.controllerClass!,
+          entry.ownerModule!,
+          ctx,
+        );
       try {
         // 中间件链：顺序执行；中间件终结响应即短路
         let terminated = false;
@@ -373,7 +398,7 @@ export function mountRoutes(
         for (const guard of entry.guards) {
           const ok = await guard.canActivate({
             ctx,
-            controller: entry.target,
+            controller: target,
             handler: entry.routeInfo.name,
           });
           if (!ok) {
@@ -386,7 +411,7 @@ export function mountRoutes(
         // 参数装配之前执行；await next() 的落定值是 handler 返回值，可改写。
         // 返回值（可能已被变换）直接写响应；下游抛错穿透到下方 catch 统一兜底
         const result = await runInterceptors(entry.interceptors, ctx, () =>
-          entry.target[entry.routeInfo.name](ctx),
+          target[entry.routeInfo.name](ctx),
         );
         ctx.body = result ?? {};
       } catch (err) {

@@ -38,6 +38,11 @@ export interface RouteEntry {
   interceptors: MiniNestInterceptor[];
   /** 启动期解析好的 filter 实例链（方法级在前、类级在后；询问顺序即此序，全局殿后） */
   filters: ExceptionFilter[];
+  /** 请求级 controller 标记：启动期不物化（target 为 undefined），路由表只存配方 */
+  deferred?: boolean;
+  /** deferred 配方——controller 类引用与归属模块：请求期按归属模块的可见性语境现场物化 */
+  controllerClass?: Constructor<any>;
+  ownerModule?: Constructor<any>;
 }
 
 // ── 参数装饰器 ──────────────────────────────────────────────
@@ -134,6 +139,7 @@ export const METADATA_KEYS = {
   /** 参数装饰器登记表（Param/Query/Body/Headers 共用） */
   args: "__nest_args_key__",
   injectable: "__injectable__",
+  injectableScope: "__injectable_scope__",
   inject: "__inject__",
   /** @Global 模块标记 */
   global: "__nest_module_global__",
@@ -308,4 +314,29 @@ export interface BeforeApplicationShutdown {
 /** 终止相最后一步：连接已全部关闭后的收尾 */
 export interface OnApplicationShutdown {
   onApplicationShutdown(signal?: string): void | Promise<void>;
+}
+
+export enum Scope {
+  DEFAULT = "DEFAULT",
+  REQUEST = "REQUEST",
+  TRANSIENT = "TRANSIENT",
+}
+
+export interface InjectableOptions {
+  scope?: Scope;
+}
+
+/** 框架保留 token：@Inject(REQUEST) 参数位由解析器直接喂当前请求，永不查容器名册 */
+export const REQUEST = Symbol("__nest_request__");
+
+/**
+ * 请求期物化上下文：随 DI 递归下行的「随行行李」——
+ * ctx 供 REQUEST token 参数位拆包投递；cache 是本请求的临时实例仓
+ * （请求级实例的「请求内同一」靠它，请求结束引用丢弃，随请求帧 GC）。
+ * 它是递归函数的内部参数，不是用户注册的东西；启动期调用链不携带（undefined），
+ * 这正是「单例撞请求级」启动 fail-fast 的判定依据。
+ */
+export interface ReqCtx {
+  ctx: Context;
+  cache: Map<Token, unknown>;
 }

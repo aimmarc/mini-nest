@@ -1,12 +1,23 @@
-import { InjectMeta, METADATA_KEYS, Token } from "../types";
+import {
+  InjectableOptions,
+  InjectMeta,
+  METADATA_KEYS,
+  Scope,
+  Token,
+} from "../types";
 
 /**
  * 标记一个类可被注入（当前仅打标记，收集逻辑由 Nest.resolveDependencies
  * 通过 design:paramtypes 反射完成）
  */
-export function Injectable(): ClassDecorator {
+export function Injectable(options?: InjectableOptions): ClassDecorator {
   return (target) => {
     Reflect.defineMetadata(METADATA_KEYS.injectable, true, target);
+    Reflect.defineMetadata(
+      METADATA_KEYS.injectableScope,
+      options?.scope || Scope.DEFAULT,
+      target,
+    );
   };
 }
 

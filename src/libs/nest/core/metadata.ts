@@ -3,6 +3,7 @@ import {
   ProviderDefinition,
   Providers,
   METADATA_KEYS,
+  Scope,
   Token,
   DynamicModule,
 } from "../types";
@@ -64,9 +65,7 @@ export function isModule(target: unknown): target is Constructor<any> {
 export function isDynamicModule(target: unknown): target is DynamicModule {
   if (typeof target !== "object" || target === null) return false;
   const dynamic = target as DynamicModule;
-  return (
-    typeof dynamic.module === "function" && isModule(dynamic.module)
-  );
+  return typeof dynamic.module === "function" && isModule(dynamic.module);
 }
 
 /** 模块是否标记为 @Global（全局可见性豁免的依据） */
@@ -107,7 +106,12 @@ export function assertParamType(
  */
 export function mergeDynamicMetadata(entry: DynamicModule) {
   const target = entry.module;
-  for (const key of ["providers", "imports", "exports", "controllers"] as const) {
+  for (const key of [
+    "providers",
+    "imports",
+    "exports",
+    "controllers",
+  ] as const) {
     const incoming = entry[key];
     if (Array.isArray(incoming) && incoming.length) {
       const existing = Reflect.getMetadata(key, target) ?? [];
@@ -117,4 +121,57 @@ export function mergeDynamicMetadata(entry: DynamicModule) {
   if (entry.global) {
     Reflect.defineMetadata(METADATA_KEYS.global, true, target);
   }
+}
+
+// ── 作用域探测（纯元数据遍历，零实例化）─────────────────────────────────────
+
+/**
+ * 计算类的有效作用域：自身声明优先，未声明则沿 design:paramtypes 递归下钻——
+ * 依赖子树里任何非 DEFAULT 声明都会「传染」上来（有效 scope = 子树里最窄的那个）。
+ *
+ * 设计约束：只读 injectableScope 与 paramtypes 两个元数据 key，全程不实例化、
+ * 不查容器——探测必须发生在物化决策之前，且与缓存冷热无关（幂等）。
+ * 三个消费点：
+ * - router:registerRoutes —— controller 探测：REQUEST → 路由表存配方（deferred），
+ *   请求期现场物化；DEFAULT → 启动期物化（现状路径）
+ * - executor:runLifecycleHooks —— 请求级/瞬态 provider 跳过急切实例化
+ *   （它们没有「启动期」，强制物化只会造出 ctx=undefined 的半实例污染容器）
+ * - resolver:materialize useClass —— token 形态指向非 DEFAULT 实现类 fail-fast
+ */
+const scopeMemo = new Map<Constructor<any>, Scope>();
+
+export function effectiveScope(
+  cls: Constructor<any>,
+  seen: Set<Constructor<any>> = new Set(),
+): Scope {
+  // 顶层调用走 memo：controller 之间共享大量 provider，重复遍历浪费
+  const isRoot = seen.size === 0;
+  if (isRoot) {
+    const memo = scopeMemo.get(cls);
+    if (memo) return memo;
+  }
+  if (seen.has(cls)) return Scope.DEFAULT; // 防环截断（依赖环另有链路报错）
+  seen.add(cls);
+
+  let result =
+    (Reflect.getMetadata(METADATA_KEYS.injectableScope, cls) as
+      | Scope
+      | undefined) ?? Scope.DEFAULT;
+  if (result === Scope.DEFAULT) {
+    // 自己没声明 → 看子树：任何参数位传染出非 DEFAULT，整棵跟着降级。
+    // 注意只调一次并存结果——若在条件里调一次、取值时再调一次，第二次会
+    // 撞上 seen 防环截断返回 DEFAULT，把刚探测到的传染结果覆盖掉
+    const paramTypes = (Reflect.getMetadata(METADATA_KEYS.paramtypes, cls) ??
+      []) as (Constructor<any> | undefined)[];
+    for (const dep of paramTypes) {
+      if (!dep) continue;
+      const depScope = effectiveScope(dep, seen);
+      if (depScope !== Scope.DEFAULT) {
+        result = depScope;
+        break;
+      }
+    }
+  }
+  if (isRoot) scopeMemo.set(cls, result);
+  return result;
 }
