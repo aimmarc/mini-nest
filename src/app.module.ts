@@ -29,6 +29,7 @@ import { TransformInterceptor } from "./modules/interceptor/transform.intercepto
 import { AllExceptionsFilter } from "./modules/filter/all-exceptions.filter";
 import { RequestModule } from "./modules/request/request.module";
 import { TransientModule } from "./modules/transient/transient.module";
+import { IdempotentModule } from "./modules/idempotent/idempotent.module";
 
 @Module({
   controllers: [AppController],
@@ -57,6 +58,7 @@ import { TransientModule } from "./modules/transient/transient.module";
     CacheModule, // Redis 缓存：真实 ioredis 连接 + 声明式缓存（CacheInterceptor + @CacheKey/@CacheTTL）
     RequestModule, // scope 使用样本：REQUEST scope / REQUEST token / 请求内同一
     TransientModule, // scope 使用样本：TRANSIENT scope / 每注入点新实例 / 写入隔离
+    IdempotentModule, // 幂等防重样本：SET NX 原子占位，写路径防重复提交（fail-closed 对照缓存 fail-open）
     LoggerModule,
     ConfigModule.forRoot({
       isGlobal: true,
