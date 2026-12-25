@@ -1,0 +1,22 @@
+.dockerignore
+  h_cf3d1ed8e2b93c 1-8
+.gitea/workflows/ci.yml
+  h_cf3d1ed8e2b93c 1-53
+Dockerfile
+  h_cf3d1ed8e2b93c 1-16
+src/modules/cache/cache.module.ts
+  h_cf3d1ed8e2b93c 20-26
+src/modules/cache/redis.providers.ts
+  h_cf3d1ed8e2b93c 14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bd480b5321d1c1b2f47550d5637710d770290abb",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
