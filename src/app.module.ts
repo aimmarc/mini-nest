@@ -17,10 +17,9 @@ import { UserModule } from "./modules/user/user.module";
 import { LoggerModule } from "./modules/logger/logger.module";
 import config from "./config";
 import {
-  RedisCacheRepo,
-  RedisInitFake,
   TestClassToken,
 } from "./modules/cache/redis.providers";
+import { CacheModule } from "./modules/cache/cache.module";
 import { LoggerService } from "./modules/logger/logger.service";
 import { ControllerGuard } from "./modules/guard/guard.providers";
 import mysqlConfig from "./config/mysql.config";
@@ -47,24 +46,15 @@ import { TransientModule } from "./modules/transient/transient.module";
       provide: "APP_CONFIG",
       useValue: config,
     },
+    { provide: TestClassToken, useValue: "TestClassToken" },
     {
-      provide: "REDIS_OPTION",
-      useValue: { host: "127.0.0.1", port: 6379 },
-    },
-    {
-      provide: "REDIS_CLIENT",
-      inject: ["REDIS_OPTION"],
-      useFactory: async (option: any) => await RedisInitFake(option),
-    },
-    { provide: "CACHE_REPO", useClass: RedisCacheRepo },
-    { provide: "APP_LOG", useExisting: LoggerService },
-    {
-      provide: TestClassToken,
-      useValue: "TestClassToken",
+      provide: "APP_LOG",
+      useExisting: LoggerService,
     },
   ],
   imports: [
     UserModule,
+    CacheModule, // Redis 缓存：真实 ioredis 连接 + 声明式缓存（CacheInterceptor + @CacheKey/@CacheTTL）
     RequestModule, // scope 使用样本：REQUEST scope / REQUEST token / 请求内同一
     TransientModule, // scope 使用样本：TRANSIENT scope / 每注入点新实例 / 写入隔离
     LoggerModule,

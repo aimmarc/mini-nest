@@ -379,6 +379,13 @@ export function mountRoutes(
           entry.ownerModule!,
           ctx,
         );
+      // 路由上下文转投 ctx.state：拦截器签名只收 ctx、拿不到 handler 引用，
+      // 应用层拦截器（如缓存）靠它回查目标方法的元数据——对齐真 Nest
+      // ExecutionContext 自带 handler 的语义，且不改变 intercept 签名
+      ctx.state.route = {
+        controller: target.constructor,
+        handler: entry.routeInfo.name,
+      };
       try {
         // 中间件链：顺序执行；中间件终结响应即短路
         let terminated = false;

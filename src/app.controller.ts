@@ -19,6 +19,7 @@ import {
   UseInterceptors,
 } from "./libs/nest";
 import { TestClassToken } from "./modules/cache/redis.providers";
+import { RedisCacheRepo } from "./modules/cache/redis.providers";
 import { ControllerGuard } from "./modules/guard/guard.providers";
 import { TransformInterceptor } from "./modules/interceptor/transform.interceptor";
 import { ConfigToken } from "./modules/logger/logger.module";
@@ -36,8 +37,8 @@ class AppController {
     readonly loggerService: LoggerService,
     @Inject("test_value") test_value: string,
     @Inject("APP_CONFIG") appConfig: Record<string, any>,
-    @Inject("REDIS_CLIENT") redisClient: any,
-    @Inject("CACHE_REPO") cacheRepo: any,
+    @Inject("REDIS_CLIENT") redisClient: any, // CacheModule exports 的原生 ioredis 客户端
+    readonly cacheRepo: RedisCacheRepo, // 类引用注入：跨模块经 CacheModule exports 可见
     @Inject("APP_LOG") appLog: any,
     @Inject("LOG_LEVEL") logLevel: string,
     @Inject(TestClassToken) testClassToken: string,
