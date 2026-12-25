@@ -1,0 +1,24 @@
+src/app.module.ts
+  h_cf3d1ed8e2b93c 32,61
+src/modules/idempotent/idempotent.module.ts
+  h_cf3d1ed8e2b93c 1-20
+src/modules/idempotent/idempotent.service.ts
+  h_cf3d1ed8e2b93c 1-50
+src/modules/idempotent/ticket.controller.ts
+  h_cf3d1ed8e2b93c 1-93
+src/modules/idempotent/ticket.dto.ts
+  h_cf3d1ed8e2b93c 1-30
+src/modules/idempotent/ticket.service.ts
+  h_cf3d1ed8e2b93c 1-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "584ef85aa443ff76fea0b53ce451ce81451dedc4",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
