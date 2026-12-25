@@ -11,6 +11,7 @@ import { Inject, Injectable } from "../../libs/nest";
 export interface RedisOption {
   host: string;
   port: number;
+  password?: string;
 }
 
 /**

@@ -17,7 +17,13 @@ import { RedisCacheRepo, createRedisClient } from "./redis.providers";
     RedisCacheRepo, // 缓存门面（手动失效路径 + 拦截器内部依赖）
     {
       provide: "REDIS_OPTION",
-      useValue: { host: "127.0.0.1", port: 6379 },
+      // 容器化部署经环境变量注入（compose 里 REDIS_HOST/PORT/PASSWORD），
+      // 缺省回落本地——同一份代码本地裸跑与多机容器部署两用
+      useValue: {
+        host: process.env.REDIS_HOST ?? "127.0.0.1",
+        port: parseInt(process.env.REDIS_PORT ?? "6379", 10),
+        password: process.env.REDIS_PASSWORD || undefined,
+      },
     },
     {
       provide: "REDIS_CLIENT",
