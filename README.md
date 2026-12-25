@@ -1,6 +1,6 @@
 # mini-nest
 
-从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、动态模块、配置体系、路由装饰器、守卫与参数管道、类中间件、拦截器、异常过滤器、生命周期钩子、注入作用域、循环依赖检测。
+从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、动态模块、配置体系、路由装饰器、守卫与参数管道、类中间件、拦截器、异常过滤器、生命周期钩子、注入作用域、循环依赖检测，外加生态能力包：Redis 声明式缓存。
 
 ## 快速开始
 
@@ -33,6 +33,12 @@ curl http://localhost:3000/request/count   # 连续请求 count 恒为 1
 curl -X POST http://localhost:3000/transient/rows \
      -H "content-type: application/json" -d '{"row":"商品A"}'
 curl http://localhost:3000/transient/ids   # same 恒为 false
+
+# 声明式缓存：MISS → HIT（HIT 时 now 与上次相同，证明 handler 没执行）
+curl -i http://localhost:3000/cache/time   # x-cache: MISS，记下 now
+curl -i http://localhost:3000/cache/time   # x-cache: HIT，now 不变（10s TTL）
+curl http://localhost:3000/cache/raw       # 对照组：无标记每次执行（其实有 key，走默认 60s）
+curl -X POST http://localhost:3000/cache/evict && curl -i http://localhost:3000/cache/time   # 手动失效回到 MISS
 ```
 
 > ⚠️ `emitDecoratorMetadata` 只有 `tsc` 支持（esbuild / tsx 均不支持），所以本项目用 `tsc` 编译后运行，不要换打包器。
@@ -51,6 +57,7 @@ curl http://localhost:3000/transient/ids   # same 恒为 false
 | `@UseGuards(...)` | 类/方法 | 准入守卫：类引用（走 DI 实例化）或实例双形态，顺序执行 + 短路拒绝 |
 | `@UseInterceptors(...)` | 类/方法 | 环绕拦截器：`intercept(ctx, next)` 两段式——`await next()` 前拿请求、后拿响应，可改写返回值（RxJS 语义的函数式对应物） |
 | `@Catch(...types)` / `@UseFilters(...)` | 类/方法 | 异常过滤器：`@Catch` 声明接哪些异常类型（空参 = catch-all），`@UseFilters` 类级/方法级挂载，`catch(exception, ctx)` 直写 Koa 响应 |
+| `@CacheKey / @CacheTTL` | 方法 | 声明式缓存元数据（应用层能力包）：key 支持字符串或 `(ctx) => string` 动态拼装，TTL 按秒（缺省 60s）；与 `@UseInterceptors(CacheInterceptor)` 配套使用 |
 | `MiniNestModule.configure` | 模块类方法 | 中间件登记入口：`consumer.apply(...).exclude(...).forRoutes(...)` 链式声明 |
 
 启动形态：
@@ -78,6 +85,7 @@ await app.close();                   // destroy 逆序 → beforeShutdown → se
 - **异常过滤器**：`@Catch(...types)` 空参 = catch-all、有参 = `instanceof` 分类匹配；`@UseFilters` 方法级/类级挂载（类引用走 DI 物化，构造器注入可用），询问顺序**方法级 → 类级 → 全局殿后**（数组序即询问序，命中即终结），全穿透落内置兜底（`HttpError` → 状态码，其余 500）；`Nest.create` 选项 `globalFilters` 注册全局 filter（类引用也要求登记 providers，可见性 fail-fast）；中间件层抛出的异常只有全局 filter 能接
 - **生命周期钩子**：`onModuleInit / onApplicationBootstrap / onModuleDestroy / beforeApplicationShutdown / onApplicationShutdown` 五钩子，约定方法名 + prototype 检测（无装饰器）；启动沿模块图深度序逐个 `await`，关闭逆序；启动期强制实例化所有 providers（孤岛 provider 钩子才能跑，急切模型 fail-fast）；`Nest.create(…, { shutdownHooks: true })` 接管 SIGTERM/SIGINT 优雅下线
 - **注入作用域**：`Scope.DEFAULT`（全站单例）/ `Scope.REQUEST`（每请求重建 + 请求内同一）/ `Scope.TRANSIENT`（每个注入点新实例、零共享）。启动期 `effectiveScope` 沿 `design:paramtypes` 元数据递归探测**传染**——子树含非 DEFAULT 的 controller 自动转为 deferred 配方（路由表只存类引用），请求命中时 `resolveForRequest` 带着随行包裹（ctx + per-request cache）现场建树，请求帧结束实例随 GC 消亡；`@Inject(REQUEST)` 在请求期被框架投递当前 ctx，启动期撞上即 fail-fast；**单例依赖请求级/瞬态、AOP 层声明非 DEFAULT、`useClass` 指向非 DEFAULT** 全部启动期报错（比真 Nest 的静默降级更严格）。样本：`modules/request`（REQUEST token + 请求内同一）、`modules/transient`（注入点隔离）
+- **Redis 声明式缓存**：路线一「拦截器承载」——`@UseInterceptors(CacheInterceptor)` + `@CacheKey` + `@CacheTTL(秒)`，API 形状严格对齐 `@nestjs/cache-manager`。命中短路返回缓存值、miss 执行 handler 后回写（`SETEX`），响应头 `x-cache: HIT/MISS` 可观测；只缓存 GET 请求，key 自动加 `mini:cache:` 前缀，TTL 缺省 60s。**关键时序**：拦截器执行在 handler 链之前，"请求期打标"行不通——改为声明期往 prototype 记元数据 + 框架分发期把 `{ controller, handler }` 转投 `ctx.state.route` + 拦截器回查（与 `@Param` 记账机制同构）。Redis 客户端经 `useFactory` async 装配真 `ioredis`，容错门面 `RedisCacheRepo` 支持命令式 `get/setex/del`（写路径主动失效，`@CacheEvict` 的命令式对应物）。三种消费形态：声明式（controller 方法三装饰器）、命令式（注入 repo）、原生 token（注入 `REDIS_CLIENT`）。样本：`modules/cache` + `modules/user` 的 userinfo 动态 key（按 query 独立缓存）
 - **配置模块**：`ConfigModule.forRoot` + `ConfigService`——dotenv 加载 `.env`（先命中先用，环境变量不覆盖已有）、`registerAs` 命名空间折叠、点路径 `get`、进程内缓存；`isGlobal: true` 全局可注入
 - **数据库接入（Prisma）**：`DBModule.forRootAsync` 的 useFactory 注入 ConfigService 取值，经 driver adapter（`@prisma/adapter-mariadb`）构造 `PrismaClient` 单例——Prisma 7 无内置引擎，连接参数与池策略全部走 adapter；`$queryRaw` 作复杂 SQL 逃生舱
 - **循环依赖检测**：`chain` 集合贯穿递归，报错带完整链条（`A → B → A`）
@@ -121,7 +129,7 @@ src/
 ├── prisma/                  # schema.prisma（数据模型唯一声明源：model User ← db pull 内省 + @map 命名映射）
 ├── prisma7.config.ts        # Prisma 7 CLI 配置（datasource url 读 DATABASE_URL）
 ├── modules/                 # 演示业务模块
-│   ├── user/                #   controller / service / dto（class-validator 校验）/ pipes（参数管道样本）
+│   ├── user/                #   controller / service / dto（class-validator 校验）/ pipes（参数管道样本）；userinfo 挂声明式缓存（动态 key 按 query 独立）
 │   ├── menu/                #   menu.module / menu.service
 │   ├── logger/              #   logger.module（@Global 全局依赖样本）+ 两个 service
 │   ├── guard/               #   ControllerGuard（守卫样本：类作 token + @Inject 注入）
@@ -129,7 +137,7 @@ src/
 │   ├── filter/              #   all-exceptions.filter.ts（全局 catch-all 兜底样本）
 │   ├── request/             #   REQUEST scope 样本：request.provider（@Inject(REQUEST) 注 ctx）、request-cache（无 ctx 的请求级）、request-context.service（验证请求内同一）、controller + module
 │   ├── transient/           #   TRANSIENT scope 样本：import-context（瞬态批次缓冲）、import.service（第二注入点）、controller + module
-│   ├── cache/               #   redis.providers（useFactory / useClass token 装配样本）
+│   ├── cache/               #   Redis 声明式缓存能力包：redis.providers（ioredis useFactory 装配 + RedisCacheRepo 容错门面）、cache.decorators（@CacheKey/@CacheTTL prototype 记账）、cache.interceptor（命中短路/回写 + x-cache 头）、cache.controller（MISS→HIT 对照实验 + 手动失效）、cache.module（exports 三形态）
 │   └── database/            #   db.module（PrismaClient 经 driver adapter 装配）/ db.repository（ORM 数据访问层）/ db.controller（CRUD 演示端点）/ db.dto
 ├── tests/                   # node:test 用例（模块隔离 / global / token / 守卫 / 校验 / 管道 / 拦截器 / 过滤器 / 生命周期）
 └── examples/                # 装饰器示例（01 → 07）
@@ -175,6 +183,7 @@ src/
 - 配置模块：`ConfigModule.forRoot`（`isGlobal` / `envFilePath` / `cache` / `load`）+ `ConfigService`（dotenv 来源折叠：文件进 store、写回 process.env 不覆盖已有；`registerAs` 命名空间；点路径下钻 `get`）——首个长在 DynamicModule 机制上的生态能力包
 - 中间件：模块类 `configure(consumer)` 链式登记（`apply / exclude / forRoutes`，状态机式 builder——`apply` 降级返回使 `apply(A).apply(B)` 编译报错）；路由匹配 `method + 前缀路径`双轴、`*` 全站通配；类中间件经 DI 物化（与守卫同链路，单例 + 可见性校验），函数式中间件直接调用；请求期顺序 `中间件 → 守卫 → 管道 → handler`，中间件终结响应即短路；CORS 样本覆盖预检 204（`Allow-Headers` 按申请回显、`Max-Age` 86400）与简单请求 Origin 回显
 - ORM 接入（Prisma 7）：`db pull` 内省存量库生成 schema → `generate` 产出类型化 client；`DBModule.forRootAsync` 工厂经 driver adapter 构造 `PrismaClient` 单例（adapter 参数来自 ConfigService）；Repository 层 `create / findMany / count / findUnique / $queryRaw` 全类型推导；CRUD 演示端点真库冒烟通过（BigInt 序列化等驱动差异已处理）
+- Redis 声明式缓存：`@CacheKey`（字符串 / `(ctx)=>string` 动态 key）+ `@CacheTTL(秒)` + `CacheInterceptor` 命中短路/miss 回写，`x-cache` 响应头可观测，只缓存 GET、TTL 缺省 60s、key 统一 `mini:cache:` 前缀；`ioredis` 经 `useFactory` async 装配，`RedisCacheRepo` 容错门面支持命令式 `get/setex/del`（写路径主动失效）；声明式 / 命令式 / 原生 token 三种消费形态齐备，跨模块消费（userinfo 按 query 动态 key）冒烟通过
 - 路由：方法级装饰器、参数级取值、路径前缀、异步 handler、统一错误兜底（HttpError 状态码 + 500 兜底）
 - 测试：node:test 覆盖模块隔离、global 单例、防环、token、守卫、校验、管道全链路
 
@@ -192,7 +201,7 @@ src/
 
 - [ ] ORM 对照实验：TypeORM（forRootAsync / forFeature 装饰器实体形态，复刻 @nestjs/typeorm 装配模式）
 - [ ] 数据建模：migration 迁移管理、实体关系（一对一 / 一对多 / 多对多）
-- [ ] 缓存层：Redis 集成、缓存装饰器（@Cacheable）、缓存失效策略、分布式锁
+- [ ] 缓存层补全：`@CacheEvict` 声明式失效装饰器、多级缓存、缓存失效策略、分布式锁（基础声明式缓存已落地，见上）
 - [ ] 会话与认证：session / JWT 双方案、 RBAC 权限模型、接口鉴权守卫
 - [ ] 限流与安全：接口限流、防重放、请求签名
 - [ ] 日志体系：结构化日志、请求链路 traceId、日志分级与落盘
