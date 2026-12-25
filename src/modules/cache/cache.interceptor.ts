@@ -6,13 +6,14 @@ import { readCacheMeta } from "./cache.decorators";
 /**
  * 缓存拦截器：环绕式两切点的声明式缓存（路线一，Nest 官方 CacheInterceptor 的同构物）。
  *
- * 切点一（await 之前）：GET + 有 @CacheKey 标记 → 查 Redis，命中短路返回（不执行 handler）；
- * 切点二（await 恢复后）：miss → 放行拿 handler 结果 → SETEX 回写 → 返回。
+ * key 解析策略对齐 @nestjs/cache-manager 的 trackBy——声明制压过方法缺省：
+ * ① 方法声明了 @CacheKey → 用声明的 key（动态 fn(ctx) 或字面量），**不限 HTTP 方法**
+ *    （POST 查询缓存合法，前提是把 body 拼进 key，见 cache.controller 的 /cache/search）；
+ * ② 未声明 + GET → 缺省 key = 完整 URL（含 query，与 Nest 的 getRequestUrl 同语义）；
+ * ③ 未声明 + 写路径 → 放行（方法判断只兜底"什么都没声明"的路由，避免写请求读脏）。
  *
- * 生效条件（三者缺一则直接放行，零缓存开销）：
- * - 请求是 GET（写请求不缓存，避免读脏）；
- * - 当前路由有 @CacheKey 标记（经 ctx.state.route 回查方法元数据）；
- * - Redis 可用（Repo 容错：故障静默降级为永远 miss）。
+ * 切点一（await 之前）：查 Redis，命中短路返回（不执行 handler）；
+ * 切点二（await 恢复后）：miss → 放行拿 handler 结果 → SETEX 回写 → 返回。
  *
  * 注意与 TransformInterceptor 的嵌套顺序：本拦截器缓存的是 `await next()` 的
  * 落定值——若外层还有响应包装拦截器，缓存的是原始数据、每次响应仍经外层包装，
@@ -23,19 +24,26 @@ export class CacheInterceptor implements MiniNestInterceptor {
   constructor(private readonly repo: RedisCacheRepo) {}
 
   async intercept(ctx: Context, next: () => Promise<any>): Promise<any> {
-    // 只缓存读请求：写操作直接放行（命中判断也跳过，避免读到旧值）
-    if (ctx.method !== "GET") return next();
-
-    // 经分发期转投的路由上下文回查方法元数据（@CacheKey/@CacheTTL 记账处）
+    // key 解析：声明制优先（对齐 trackBy：cacheMetadata 短路在方法检查之前）
     const route = ctx.state.route as
       | { controller: Function; handler: string }
       | undefined;
     const meta = route
       ? readCacheMeta(route.controller, route.handler)
       : undefined;
-    if (!meta?.key) return next();
 
-    const rawKey = typeof meta.key === "function" ? meta.key(ctx) : meta.key;
+    let rawKey: string;
+    if (meta?.key) {
+      // ① 声明了 @CacheKey：开发者显式宣告"此方法可缓存"，方法不限（POST 查询合法）
+      rawKey = typeof meta.key === "function" ? meta.key(ctx) : meta.key;
+    } else if (ctx.method === "GET") {
+      // ② 未声明 + GET：缺省 key = 完整 URL（含 query，天然区分不同查询）
+      rawKey = `url:${ctx.url}`;
+    } else {
+      // ③ 未声明 + 写路径：方法判断在这里兜底，写操作直接放行（避免读到旧值）
+      return next();
+    }
+
     const key = `mini:cache:${rawKey}`;
     const cached = await this.repo.get(key);
     if (cached !== null) {
@@ -46,7 +54,7 @@ export class CacheInterceptor implements MiniNestInterceptor {
     ctx.set("x-cache", "MISS");
     const result = await next(); // 放行：这才是 handler 的真实执行
     // 回写失败只打警告（Repo 内部容错），不影响本次响应
-    await this.repo.setex(key, meta.ttl ?? 60, JSON.stringify(result));
+    await this.repo.setex(key, meta?.ttl ?? 60, JSON.stringify(result));
     return result;
   }
 }

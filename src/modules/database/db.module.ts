@@ -4,6 +4,7 @@ import { DbController } from "./db.controller";
 import { DatabaseRepository } from "./db.repository";
 import { PrismaMariaDb } from "@prisma/adapter-mariadb";
 import { PrismaClient } from "../../generated/prisma/client";
+import { CacheModule } from "../cache/cache.module";
 
 /**
  * 数据库模块：forRootAsync 异步装配样本。
@@ -16,7 +17,8 @@ export class DBModule {
   static forRootAsync(): DynamicModule {
     return {
       module: DBModule,
-      imports: [ConfigModule], // 声明依赖：工厂要取 ConfigService
+      // CacheModule：DbController 分页查询的声明式缓存依赖它 exports 的 CacheInterceptor
+      imports: [ConfigModule, CacheModule], // 声明依赖：工厂要取 ConfigService
       controllers: [DbController],
       providers: [
         {
