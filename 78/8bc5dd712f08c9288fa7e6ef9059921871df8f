@@ -1,0 +1,14 @@
+.gitea/workflows/ci.yml
+  h_cf3d1ed8e2b93c 58-61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "788bc5dd712f08c9288fa7e6ef9059921871df8f",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
