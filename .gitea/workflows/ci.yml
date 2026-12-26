@@ -16,6 +16,10 @@ jobs:
       - name: 安装依赖（npmmirror）
         run: npm config set registry https://registry.npmmirror.com && npm ci
 
+      # Prisma client 是生成产物（.gitignore 忽略），checkout 后必须先 generate
+      - name: 生成 Prisma Client
+        run: npx prisma generate
+
       - name: 跑测试
         run: npm test
 
