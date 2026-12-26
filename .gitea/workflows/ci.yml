@@ -55,3 +55,7 @@ jobs:
             sed -i 's|image: mini-nest:.*|image: mini-nest:latest|' docker-compose.yml && \
             docker compose up -d --force-recreate app-1 app-2 app-3 && \
             docker ps --format '{{.Names}}\t{{.Status}}' | grep app"
+
+      # vm4 磁盘只有 10G：每轮构建后清掉产物层，防止涨满（runner-base 由占位容器保护，不受 prune 影响）
+      - name: 清理构建产物
+        run: docker rmi mini-nest:latest && docker builder prune -f
