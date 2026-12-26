@@ -1,0 +1,16 @@
+.gitea/workflows/ci.yml
+  h_cf3d1ed8e2b93c 19-22
+Dockerfile
+  h_cf3d1ed8e2b93c 9-10,14-15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e42dff5aa2caf10ca5d676133b45517d650f2db8",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
