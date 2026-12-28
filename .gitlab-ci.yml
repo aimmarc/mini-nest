@@ -1,0 +1,28 @@
+# GitLab CI/CD —— 与 .gitea/workflows/ci.yml 等价的移植版
+# runner 在 vm4（docker executor），镜像 runner-base:22 = node22 + git + docker CLI + ssh（本地构建，pull_policy=if-not-present）
+
+stages: [test, deploy]
+
+test:
+  stage: test
+  image: runner-base:22
+  script:
+    - npm config set registry https://registry.npmmirror.com && npm ci
+    # Prisma client 是生成产物（.gitignore 忽略），checkout 后必须先 generate
+    - npx prisma generate
+    - npm test
+
+deploy:
+  stage: deploy
+  image: runner-base:22
+  needs: [test] # 测试不过，部署不启动
+  script:
+    # 用 vm4 的 docker daemon 构建镜像（经 socket 挂载）
+    - docker build -t mini-nest:latest .
+    - mkdir -p ~/.ssh && echo "$DEPLOY_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519 && ssh-keyscan -H 192.168.1.60 >> ~/.ssh/known_hosts 2>/dev/null
+    # 镜像在 vm4 的 daemon 里，save | load 管道直传 vm1
+    - docker save mini-nest:latest | ssh aimmarc@192.168.1.60 'docker load'
+    # vm1 上重打 tag（load 进来叫 mini-nest:latest，compose 里引用它）
+    - ssh aimmarc@192.168.1.60 "cd ~/stack && sed -i 's|image: mini-nest:.*|image: mini-nest:latest|' docker-compose.yml && docker compose up -d --force-recreate app-1 app-2 app-3 && docker ps --format '{{.Names}}\t{{.Status}}' | grep app"
+    # vm4 磁盘有限：每轮构建后清掉产物层，防止涨满（runner-base 由占位容器保护，不受 prune 影响）
+    - docker rmi mini-nest:latest && docker builder prune -f
