@@ -1,0 +1,21 @@
+src/modules/logger/logger.service.ts
+  h_cf3d1ed8e2b93c 1,5-8
+  h_cf3d1ed8e2b93c 2-4,9-15,18-20,24-82
+src/index.ts
+  h_cf3d1ed8e2b93c 17-19,29-37,40-54,59-62
+src/modules/logger/trace.context.ts
+  h_cf3d1ed8e2b93c 1-35
+src/tests/logger.test.ts
+  h_cf3d1ed8e2b93c 1-123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a2b05e97b4c11f76a18ac6bee1789bf5300229c2",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
