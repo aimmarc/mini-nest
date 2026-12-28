@@ -17,11 +17,12 @@ deploy:
   image: runner-base:22
   needs: [test] # 测试不过，部署不启动
   script:
+    # SSH 环境必须最先准备（known_hosts 收录 vm1 host key，否则后续所有 ssh 步骤都会 Host key verification failed）
+    - mkdir -p ~/.ssh && echo "$DEPLOY_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519 && ssh-keyscan -H 192.168.1.60 >> ~/.ssh/known_hosts 2>/dev/null
     # 用 vm4 的 docker daemon 构建镜像（经 socket 挂载）
     - docker build -t mini-nest:latest .
-    # vm1 磁盘有限（10G）：load 前先清掉教学期遗留镜像与悬空层，防止 "no space left"
+    # vm1 磁盘有限（10G→已扩 18G）：load 前先清掉遗留镜像与悬空层，防止 "no space left"
     - "ssh aimmarc@192.168.1.60 \"docker rmi mini-nest:1.0 node:22-bookworm-slim hello-world:latest 2>/dev/null; docker image prune -f | tail -1; df -h / | tail -1\""
-    - mkdir -p ~/.ssh && echo "$DEPLOY_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519 && ssh-keyscan -H 192.168.1.60 >> ~/.ssh/known_hosts 2>/dev/null
     # 镜像在 vm4 的 daemon 里，save | load 管道直传 vm1
     - docker save mini-nest:latest | ssh aimmarc@192.168.1.60 'docker load'
     # vm1 上重打 tag（load 进来叫 mini-nest:latest，compose 里引用它）
