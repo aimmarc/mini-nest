@@ -19,10 +19,14 @@ deploy:
   script:
     # 用 vm4 的 docker daemon 构建镜像（经 socket 挂载）
     - docker build -t mini-nest:latest .
+    # vm1 磁盘有限（10G）：load 前先清掉教学期遗留镜像与悬空层，防止 "no space left"
+    - "ssh aimmarc@192.168.1.60 \"docker rmi mini-nest:1.0 node:22-bookworm-slim hello-world:latest 2>/dev/null; docker image prune -f | tail -1; df -h / | tail -1\""
     - mkdir -p ~/.ssh && echo "$DEPLOY_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519 && ssh-keyscan -H 192.168.1.60 >> ~/.ssh/known_hosts 2>/dev/null
     # 镜像在 vm4 的 daemon 里，save | load 管道直传 vm1
     - docker save mini-nest:latest | ssh aimmarc@192.168.1.60 'docker load'
     # vm1 上重打 tag（load 进来叫 mini-nest:latest，compose 里引用它）
     - "ssh aimmarc@192.168.1.60 \"cd ~/stack && sed -i 's|image: mini-nest:.*|image: mini-nest:latest|' docker-compose.yml && docker compose up -d --force-recreate app-1 app-2 app-3 && docker ps --format '{{.Names}}\\t{{.Status}}' | grep app\""
+    # recreate 后旧镜像 ID 已悬空，立即回收，给下一轮 load 腾空间
+    - "ssh aimmarc@192.168.1.60 \"docker image prune -f | tail -1\""
     # vm4 磁盘有限：每轮构建后清掉产物层，防止涨满（runner-base 由占位容器保护，不受 prune 影响）
     - docker rmi mini-nest:latest && docker builder prune -f
