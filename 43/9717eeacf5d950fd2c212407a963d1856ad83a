@@ -1,0 +1,14 @@
+.gitlab-ci.yml
+  h_cf3d1ed8e2b93c 22-23,29-30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "439717eeacf5d950fd2c212407a963d1856ad83a",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
