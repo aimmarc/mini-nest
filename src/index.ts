@@ -14,6 +14,9 @@ import "reflect-metadata";
 import { Nest } from "./libs/nest";
 import { AppModule } from "./app.module";
 import { AllExceptionsFilter } from "./modules/filter/all-exceptions.filter";
+import { LoggerService } from "./modules/logger/logger.service";
+import { Logger2Service } from "./modules/logger/logger2.service";
+import { runWithTrace } from "./modules/logger/trace.context";
 
 async function bootstrap() {
   const app = Nest.create(AppModule, {
@@ -23,19 +26,40 @@ async function bootstrap() {
 
   // 底座层中间件（Koa 洋葱最外层）经 use() 透传给框架内部实例——
   // 与 configure() 登记的路由级中间件的分界：app.use = 框架外，configure = 框架内
+  //
+  // 职责升级（对齐"统一 Logger"方案）：
+  // 1. runWithTrace 包住整个请求链 —— 链路内所有层打的日志自动带同一 traceId
+  // 2. 请求访问日志走统一 LoggerService（结构化 JSON），不再是裸 console.log
+  //
+  // logger 是手动 new 的（DI 容器尚未装配，属"启动期/底座层"路径），
+  // 但实现与业务层注入的是同一个 LoggerService —— 出口统一
+  const logger = new LoggerService(new Logger2Service());
+
   app.use(async (ctx, next) => {
     const start = Date.now();
-    await next();
-    console.log(
-      `[koa] ${ctx.method} ${ctx.path} -> ${ctx.status}，耗时 ${Date.now() - start}ms`,
-    );
+    // Koa 的 async 链会被 ALS 完整追踪，后续每层取到的 traceId 一致
+    await runWithTrace(async () => {
+      await next();
+      logger.info(
+        {
+          http: {
+            method: ctx.method,
+            path: ctx.path,
+            status: ctx.status,
+            durationMs: Date.now() - start,
+          },
+        },
+        "http.access", // context：底座访问日志的组件名
+      );
+    });
   });
 
   const PORT = Number(process.env.PORT ?? 3000);
   await app.listen(PORT); // 装配 + onModuleInit/onApplicationBootstrap + 监听
-  console.log(`[mini-nest] serving at http://localhost:${PORT}`);
-  console.log(
-    "[mini-nest] SIGTERM/SIGINT → 优雅下线（onModuleDestroy → server.close()）",
+  logger.info({ msg: `serving at http://localhost:${PORT}` }, "bootstrap");
+  logger.info(
+    { msg: "SIGTERM/SIGINT → 优雅下线（onModuleDestroy → server.close()）" },
+    "bootstrap",
   );
 }
 
