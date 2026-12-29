@@ -21,6 +21,41 @@ import { effectiveScope, readList } from "./metadata";
 import { HttpError } from "./validator";
 import { forwardMiddleware, MiddlewareBucket } from "./middleware";
 
+// ── view 分发：@Render 元数据 → ctx.render（C/V 分界的框架落点）──────────
+
+/**
+ * 依据 @Render 元数据决定响应体形态（方法级，对齐真 Nest）：
+ * - 方法上有元数据 → view 模式：返回值作为模板 locals 转投 ctx.render
+ * - 无元数据 → 原样 JSON
+ *
+ * 渲染动作本身委托底座 ctx.render（koa-views 挂载）——框架只认元数据，
+ * 不绑任何模板引擎；ctx.render 不存在（底座没挂 view 中间件）时报
+ * 带指引的错误，而不是静默空响应。
+ */
+async function resolveResponseBody(
+  target: any,
+  route: RouteInfo,
+  ctx: Context,
+  result: unknown,
+): Promise<unknown> {
+  const proto = target.constructor?.prototype ?? target;
+  const view = Reflect.getMetadata(METADATA_KEYS.render, proto, route.name) as
+    | string
+    | undefined;
+  if (view === undefined) return result ?? {};
+
+  const render = (ctx as any).render;
+  if (typeof render !== "function") {
+    throw new HttpError(
+      500,
+      `[nest] @Render 需要底座挂载 view 中间件（koa-views）提供 ctx.render——见 index.ts 的 app.use(views(...))`,
+    );
+  }
+  ctx.response.type = "html";
+  return render.call(ctx, view, result ?? {});
+}
+
+
 // ── 路径工具 ──────────────────────────────────────────────────────────────
 
 /** 拼接控制器前缀与路由路径：@Controller('/api') + @Get('/ping') → /api/ping */
@@ -420,7 +455,7 @@ export function mountRoutes(
         const result = await runInterceptors(entry.interceptors, ctx, () =>
           target[entry.routeInfo.name](ctx),
         );
-        ctx.body = result ?? {};
+        ctx.body = await resolveResponseBody(target, entry.routeInfo, ctx, result);
       } catch (err) {
         // 异常分类兜底：本路由的 filter 链（方法 → 类）在前，全局 filter 殿后，
         // 全穿透才落内置兜底（HttpError → status、其余 → 500）

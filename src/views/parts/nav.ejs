@@ -1,0 +1,10 @@
+<nav class="nav">
+  <a href="/pages/home">首页</a>
+  <a href="/pages/users">用户</a>
+  <span class="spacer"></span>
+  <% if (typeof user !== "undefined" && user) { %>
+    <span class="who">欢迎，<%= user.name %></span>
+  <% } else { %>
+    <span class="who">未登录</span>
+  <% } %>
+</nav>

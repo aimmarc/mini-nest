@@ -14,6 +14,7 @@ export * from "./di/injectable";
 export * from "./http/controller";
 export * from "./http/route";
 export * from "./http/param";
+export * from "./http/render";
 
 // 核心编排器
 export * from "./core/executor";

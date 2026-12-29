@@ -156,6 +156,8 @@ export const METADATA_KEYS = {
   filter: "__filter__",
   /** @Catch 声明的异常类型列表（空 = catch-all） */
   catch: "__catch__",
+  /** @Render 模板逻辑名（方法级，对齐真 Nest） */
+  render: "__nest_render__",
 } as const;
 
 export interface CanActivate {

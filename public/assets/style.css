@@ -1,0 +1,10 @@
+/* mini-nest view 层演示样式 */
+body { font-family: -apple-system, "PingFang SC", sans-serif; margin: 0; color: #1f2937; }
+.nav { display: flex; gap: 16px; padding: 12px 24px; background: #1d4ed8; }
+.nav a { color: #fff; text-decoration: none; }
+.nav .spacer { flex: 1; }
+.nav .who { color: #bfdbfe; }
+.main { max-width: 720px; margin: 48px auto; padding: 0 24px; }
+.main h1 { border-bottom: 2px solid #e5e7eb; padding-bottom: 12px; }
+.slogan { color: #6b7280; }
+.user-list { line-height: 2; }

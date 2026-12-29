@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title><%= title %></title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <%- include("../parts/nav", { user: locals.user ?? null }) %>
+  <main class="main">
+    <h1><%= title %></h1>
+    <ul class="user-list">
+      <% users.forEach(function (u) { %>
+        <li>#<%= u.id %> <%= u.name %>（<%= u.role %>）</li>
+      <% }) %>
+    </ul>
+  </main>
+</body>
+</html>

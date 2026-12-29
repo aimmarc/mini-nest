@@ -18,6 +18,8 @@ import { LoggerService } from "./modules/logger/logger.service";
 import { Logger2Service } from "./modules/logger/logger2.service";
 import { runWithTrace } from "./modules/logger/trace.context";
 import session from "koa-session";
+import views from "koa-views";
+import serve from "koa-static";
 import { RedisSessionStore } from "./modules/session/redis-session.store";
 
 async function bootstrap() {
@@ -57,6 +59,16 @@ async function bootstrap() {
       app.koa, // 官方出口 getter（app.app 裸字段不再用）
     ),
   );
+
+  // ── view 层挂载（对齐真 Nest app.setViewEngine() 的槽位语义）──
+  // 引擎本体是 Koa 生态包（koa-views + ejs），框架只出 @Render 装饰器。
+  // 同样必须在 listen() 前 use：@Render 的渲染发生在路由分发内，
+  // ctx.render 必须在路由之前就挂在 ctx 上。
+  // ① 静态资源：/assets/* → public/（css/图片，SPA 场景换 dist 目录同理）
+  app.use(serve("./public"));
+  // ② 模板引擎：views 根目录 + 扩展名（koa-views 默认扩展名是 html，
+  //    必须显式指到 ejs；渲染走文件路径带 filename，相对 include 正常解析）
+  app.use(views("./src/views", { extension: "ejs" }));
 
   app.use(async (ctx, next) => {
     const start = Date.now();

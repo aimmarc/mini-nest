@@ -30,6 +30,7 @@ import { TransientModule } from "./modules/transient/transient.module";
 import { IdempotentModule } from "./modules/idempotent/idempotent.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { SessionModule } from "./modules/session/session.module";
+import { PageModule } from "./modules/page/page.module";
 
 @Module({
   controllers: [AppController],
@@ -61,6 +62,7 @@ import { SessionModule } from "./modules/session/session.module";
     IdempotentModule, // 幂等防重样本：SET NX 原子占位，写路径防重复提交（fail-closed 对照缓存 fail-open）
     AuthModule, // JWT 认证：AuthGuard('jwt') 工厂守卫 + @Public 豁免 + ALS 当前用户
     SessionModule, // session 演示：机制在底座（koa-session），业务层 @Ctx() 拿 ctx.session
+    PageModule, // view 层演示：方法级 @Render + session 登录态联动导航栏
     LoggerModule,
     ConfigModule.forRoot({
       isGlobal: true,
