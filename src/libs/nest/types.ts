@@ -50,8 +50,8 @@ export interface RouteEntry {
 /** 注入 token：字符串 / Symbol（将来放宽为含 Constructor，支持显式类 token） */
 export type Token = string | symbol | Constructor<any>;
 
-/** 参数装饰器取值来源 */
-export type ArgSource = "param" | "query" | "body" | "headers";
+/** 参数装饰器取值来源；"ctx" = 整个 Koa 上下文（@Ctx，对齐真 Nest @Req 的生态门户定位） */
+export type ArgSource = "param" | "query" | "body" | "headers" | "ctx";
 
 /** 参数装饰器登记的元数据（声明阶段记账，消费在 route.ts 包装方法里） */
 export interface ArgMeta {

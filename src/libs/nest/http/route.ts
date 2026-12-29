@@ -53,6 +53,10 @@ function resolveArg(m: ArgMeta, ctx: any): any {
       return m.key
         ? (ctx.headers?.[(m.key ?? "").toLowerCase()] ?? "")
         : (ctx.headers ?? {});
+    case "ctx":
+      // 整个 Koa 上下文：底座生态（koa-session 的 ctx.session 等）的取用门户。
+      // key/pipes 对 ctx 无意义，直接原样放行
+      return ctx;
   }
 }
 

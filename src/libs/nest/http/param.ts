@@ -48,3 +48,7 @@ export const Body = createArgDecorator("body");
 
 /** 请求头：ctx.headers[key] */
 export const Headers = createArgDecorator("headers");
+
+/** 整个 Koa 上下文（对齐真 Nest @Req 的生态门户）：@Ctx() ctx → ctx.session 等
+ *  底座生态挂载物原样可达。key/pipes 对 ctx 无意义，声明为 () 形态即可 */
+export const Ctx = createArgDecorator("ctx");

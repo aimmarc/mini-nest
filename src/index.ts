@@ -17,6 +17,7 @@ import { AllExceptionsFilter } from "./modules/filter/all-exceptions.filter";
 import { LoggerService } from "./modules/logger/logger.service";
 import { Logger2Service } from "./modules/logger/logger2.service";
 import { runWithTrace } from "./modules/logger/trace.context";
+import session from "koa-session";
 
 async function bootstrap() {
   const app = Nest.create(AppModule, {
@@ -34,6 +35,25 @@ async function bootstrap() {
   // logger 是手动 new 的（DI 容器尚未装配，属"启动期/底座层"路径），
   // 但实现与业务层注入的是同一个 LoggerService —— 出口统一
   const logger = new LoggerService(new Logger2Service());
+
+  // ── Koa 生态挂载（对齐真 Nest app.use(express-session(...)) 的姿势）──
+  // koa-session 需要真实例：session(opts, app.koa) 挂 app.context，签名 cookie 要 app.keys。
+  // 必须在 listen() 之前 use —— 路由挂载在 listen 内，外层才能包住全部路由。
+  // 生产换 Redis store：session({ store: { get, set, destroy } }, app.koa)
+  app.koa.keys = ["mini-nest-secret-key"];
+
+  app.use(
+    session(
+      {
+        key: "koa.sess", // Cookie 名称
+        maxAge: 86400000, // 有效期：1天（毫秒）
+        httpOnly: true,
+        signed: true, // 默认开启签名
+        secure: false, // 生产环境 HTTPS 下设为 true
+      },
+      app.koa, // 官方出口 getter（app.app 裸字段不再用）
+    ),
+  );
 
   app.use(async (ctx, next) => {
     const start = Date.now();

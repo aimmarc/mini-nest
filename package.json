@@ -20,6 +20,7 @@
     "ioredis": "^6.2.0",
     "koa": "^2.16.4",
     "koa-bodyparser": "^4.4.1",
+    "koa-session": "^7.0.2",
     "mysql2": "^3.27.0",
     "pino": "^10.4.0",
     "reflect-metadata": "^0.2.2",

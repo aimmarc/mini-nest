@@ -97,6 +97,11 @@ class AppController {
       user,
     };
   }
+
+  @Post("/app/loginTest")
+  loginTest() {
+
+  }
 }
 
 export default AppController;

@@ -16,9 +16,7 @@ import { AppService } from "./app.service";
 import { UserModule } from "./modules/user/user.module";
 import { LoggerModule } from "./modules/logger/logger.module";
 import config from "./config";
-import {
-  TestClassToken,
-} from "./modules/cache/redis.providers";
+import { TestClassToken } from "./modules/cache/redis.providers";
 import { CacheModule } from "./modules/cache/cache.module";
 import { LoggerService } from "./modules/logger/logger.service";
 import { ControllerGuard } from "./modules/guard/guard.providers";
@@ -31,6 +29,7 @@ import { RequestModule } from "./modules/request/request.module";
 import { TransientModule } from "./modules/transient/transient.module";
 import { IdempotentModule } from "./modules/idempotent/idempotent.module";
 import { AuthModule } from "./modules/auth/auth.module";
+import { SessionModule } from "./modules/session/session.module";
 
 @Module({
   controllers: [AppController],
@@ -61,6 +60,7 @@ import { AuthModule } from "./modules/auth/auth.module";
     TransientModule, // scope 使用样本：TRANSIENT scope / 每注入点新实例 / 写入隔离
     IdempotentModule, // 幂等防重样本：SET NX 原子占位，写路径防重复提交（fail-closed 对照缓存 fail-open）
     AuthModule, // JWT 认证：AuthGuard('jwt') 工厂守卫 + @Public 豁免 + ALS 当前用户
+    SessionModule, // session 演示：机制在底座（koa-session），业务层 @Ctx() 拿 ctx.session
     LoggerModule,
     ConfigModule.forRoot({
       isGlobal: true,

@@ -94,6 +94,16 @@ export class Nest {
   }
 
   /**
+   * Koa 底座实例（对齐真 Nest 暴露 express 底座的惯例）：
+   * 生态包需要"实例级挂钩"时的官方出口——koa-session 的 session(opts, app)
+   * 要真实例挂 app.context、cookie 签名要 app.keys，use() 单通道喂不进去。
+   * 拿到实例只应做"挂载/配置"，不应绕过框架直接 app.use 跑路由。
+   */
+  get koa(): Koa {
+    return this.app;
+  }
+
+  /**
    * 换日志槽：此后框架消费点（如装配日志）走传入实现，传空保持现状。
    * 装配前调用则连装配期日志一并接管——但 DI 的 logger 实例本身是
    * 装配的产物，所以"用 app.get 拿到的 logger 接管装配期日志"是
