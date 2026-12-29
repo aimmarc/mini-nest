@@ -1,0 +1,40 @@
+src/app.controller.ts
+  h_cf3d1ed8e2b93c 100-104
+src/app.module.ts
+  h_cf3d1ed8e2b93c 32
+  h_cf3d1ed8e2b93c 19,63
+src/index.ts
+  h_cf3d1ed8e2b93c 20,39-52
+  h_cf3d1ed8e2b93c 53-57
+package-lock.json
+  h_cf3d1ed8e2b93c 19,937-956,964-987,1194-1202,1904-1923,2012-2017,2121-2134,3142-3150
+package.json
+  h_cf3d1ed8e2b93c 23
+src/libs/nest/core/executor.ts
+  h_cf3d1ed8e2b93c 96-105
+src/libs/nest/http/param.ts
+  h_cf3d1ed8e2b93c 51-54
+src/libs/nest/http/route.ts
+  h_cf3d1ed8e2b93c 56-59
+src/libs/nest/types.ts
+  h_cf3d1ed8e2b93c 53-54
+src/modules/session/session.controller.ts
+  h_cf3d1ed8e2b93c 1-45
+src/modules/session/session.module.ts
+  h_cf3d1ed8e2b93c 1-9
+src/tests/session.test.ts
+  h_cf3d1ed8e2b93c 1-192
+src/types/session.d.ts
+  h_cf3d1ed8e2b93c 1-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "812b4a4ffc2d11930313b1a1ee1990b9edd9845b",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
