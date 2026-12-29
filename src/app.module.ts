@@ -30,6 +30,7 @@ import { AllExceptionsFilter } from "./modules/filter/all-exceptions.filter";
 import { RequestModule } from "./modules/request/request.module";
 import { TransientModule } from "./modules/transient/transient.module";
 import { IdempotentModule } from "./modules/idempotent/idempotent.module";
+import { AuthModule } from "./modules/auth/auth.module";
 
 @Module({
   controllers: [AppController],
@@ -59,6 +60,7 @@ import { IdempotentModule } from "./modules/idempotent/idempotent.module";
     RequestModule, // scope 使用样本：REQUEST scope / REQUEST token / 请求内同一
     TransientModule, // scope 使用样本：TRANSIENT scope / 每注入点新实例 / 写入隔离
     IdempotentModule, // 幂等防重样本：SET NX 原子占位，写路径防重复提交（fail-closed 对照缓存 fail-open）
+    AuthModule, // JWT 认证：AuthGuard('jwt') 工厂守卫 + @Public 豁免 + ALS 当前用户
     LoggerModule,
     ConfigModule.forRoot({
       isGlobal: true,

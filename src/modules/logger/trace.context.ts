@@ -12,6 +12,8 @@ import { randomUUID } from "node:crypto";
 
 export interface TraceStore {
   traceId: string;
+  /** 当前用户：守卫（JWT/Session）认证成功后写入，任意层可读 */
+  user?: unknown;
 }
 
 const storage = new AsyncLocalStorage<TraceStore>();
@@ -32,4 +34,15 @@ export function runWithTrace<T>(
 /** 取当前上下文的 traceId；不在任何 trace 上下文中（如启动期）返回 undefined */
 export function getTraceId(): string | undefined {
   return storage.getStore()?.traceId;
+}
+
+/** 守卫认证成功后写入当前用户（请求级，请求结束随 ALS 上下文销毁） */
+export function setRequestUser(user: unknown): void {
+  const store = storage.getStore();
+  if (store) store.user = user;
+}
+
+/** 任意层读取当前用户（对齐 @CurrentUser 的人体工学，待框架支持装饰器后可平移） */
+export function getRequestUser<T = unknown>(): T | undefined {
+  return storage.getStore()?.user as T | undefined;
 }

@@ -25,6 +25,8 @@ import { TransformInterceptor } from "./modules/interceptor/transform.intercepto
 import { ConfigToken } from "./modules/logger/logger.module";
 import { LoggerService } from "./modules/logger/logger.service";
 import { MenuService } from "./modules/menu/menu.service";
+import { JwtAuthGuard } from "./modules/auth/auth.guard";
+import { getRequestUser } from "./modules/logger/trace.context";
 
 @Controller
 @UseGuards(ControllerGuard)
@@ -69,7 +71,6 @@ class AppController {
   /** 路径参数 + 查询参数混用 */
   @Get("/app/test/:name")
   test(@Query("id") id: string, @Param("name") name: string) {
-    this.loggerService.log({ sss: "111" });
     return {
       code: 200,
       message: `the test id is ${id} and the name is ${name}`,
@@ -82,6 +83,18 @@ class AppController {
     return {
       code: 200,
       message: `the post test id is ${id}`,
+    };
+  }
+
+  /** 方法级 JWT 守卫样本：带合法 Bearer token 才能进，返回当前用户 */
+  @Get("/app/secure")
+  @UseGuards(JwtAuthGuard)
+  secure() {
+    const user = getRequestUser<{ username?: string }>();
+    return {
+      code: 200,
+      message: `hello ${user?.username ?? "anonymous"}`,
+      user,
     };
   }
 }
