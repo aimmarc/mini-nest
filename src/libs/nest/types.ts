@@ -340,3 +340,26 @@ export interface ReqCtx {
   ctx: Context;
   cache: Map<Token, unknown>;
 }
+
+/**
+ * 日志服务契约（框架层槽位约束，对齐真 Nest @nestjs/common 的 LoggerService）。
+ *
+ * 这是"可插拔日志"的 duck-typing 清单：任何传给框架日志槽位的对象
+ * （useLogger 的等价物 / DI 注册的实现类）只要结构满足本接口即可编译通过，
+ * 方法缺失在 tsc 阶段就报错——日志可用性的第一层防线（编译期）。
+ *
+ * 必选方法 = 框架核心自己会调用的三个级别（启动信息 log、异常 error、告警 warn）；
+ * 可选方法 = 供实现自由扩展的级别（真 Nest 里为 debug/verbose/fatal，
+ * 本框架用 info 对齐 pino 的级别体系，故 info 同样必选）。
+ *
+ * 横切层契约（实现方自觉遵守，框架无法校验）：
+ * - 所有方法永不抛异常（内部故障自行降级，如 console.error 兜底）
+ * - 无运行时可变状态（配置只从环境读取），保证多实例输出一致
+ */
+export interface LoggerService {
+  log(data: unknown, context?: string): void;
+  debug(data: unknown, context?: string): void;
+  info(data: unknown, context?: string): void;
+  warn(data: unknown, context?: string): void;
+  error(data: unknown, context?: string): void;
+}

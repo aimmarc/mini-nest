@@ -13,14 +13,14 @@
  * 注意：构造函数仍注入 Logger2Service —— 这条 DI 依赖链是教学样本，保持不动。
  */
 import pino from "pino";
-import { Injectable } from "../../libs/nest";
+import { Injectable, LoggerService as LoggerContract } from "../../libs/nest";
 import { Logger2Service } from "./logger2.service";
 import { getTraceId } from "./trace.context";
 
 type Level = "debug" | "info" | "warn" | "error";
 
 @Injectable()
-export class LoggerService {
+export class LoggerService implements LoggerContract {
   /** 内部 pino 实例。public：测试时可替换 sink 捕获输出（生产不用碰） */
   root: pino.Logger;
 
