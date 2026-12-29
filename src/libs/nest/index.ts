@@ -17,6 +17,7 @@ export * from "./http/param";
 
 // 核心编排器
 export * from "./core/executor";
+export { ConsoleLogger } from "./core/logger";
 
 // AOP
 export { HttpError } from "./core/validator";

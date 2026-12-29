@@ -69,6 +69,7 @@ class AppController {
   /** 路径参数 + 查询参数混用 */
   @Get("/app/test/:name")
   test(@Query("id") id: string, @Param("name") name: string) {
+    this.loggerService.log({ sss: "111" });
     return {
       code: 200,
       message: `the test id is ${id} and the name is ${name}`,

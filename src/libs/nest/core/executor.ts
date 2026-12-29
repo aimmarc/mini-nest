@@ -11,6 +11,7 @@ import {
   Token,
   MiniNestModule,
   NestCreateOptions,
+  LoggerService,
 } from "../types";
 import { Resolver } from "./resolver";
 import { assertModuleIntegrity } from "./integrity";
@@ -26,6 +27,7 @@ import {
 } from "./metadata";
 import { mountRoutes, registerRoutes } from "./router";
 import { MiddlewareConsumerImpl, MiddlewareBucket } from "./middleware";
+import { ConsoleLogger } from "./logger";
 
 /**
  * Nest 应用与执行器：对齐真 Nest 的应用形态 + 启动期编排。
@@ -60,6 +62,7 @@ export class Nest {
   private readonly globalFilterRefs: FilterRef[];
   /** 全局 filter 实例桶：mountRoutes 的异常兜底消费（局部 filter 之后殿后询问） */
   private globalFilters: ExceptionFilter[] = [];
+  private logger: LoggerService = new ConsoleLogger();
 
   constructor(app: Koa, options: NestCreateOptions = {}) {
     this.app = app;
@@ -88,6 +91,21 @@ export class Nest {
   use(middleware: Koa.Middleware): this {
     this.app.use(middleware);
     return this;
+  }
+
+  /**
+   * 换日志槽：此后框架消费点（如装配日志）走传入实现，传空保持现状。
+   * 装配前调用则连装配期日志一并接管——但 DI 的 logger 实例本身是
+   * 装配的产物，所以"用 app.get 拿到的 logger 接管装配期日志"是
+   * 结构上做不到的（鸡生蛋），装配期日志默认走 ConsoleLogger 兜底。
+   */
+  useLogger(logger: LoggerService) {
+    if (logger) this.logger = logger;
+  }
+
+  /** 容器级运行时查找（escape hatch）：全图翻找 token，绕过注入期可见性（见 resolver.get） */
+  get<T = any>(providerKey: Token): T {
+    return this.resolver.get<T>(providerKey);
   }
 
   /**
@@ -200,6 +218,11 @@ export class Nest {
         await inst.onApplicationBootstrap();
       }
     }
+    // 框架日志消费点①：装配摘要（换槽后走用户实现，默认 ConsoleLogger）
+    this.logger.info(
+      { modules: modules.length, routes: routes.length },
+      "nest.assemble",
+    );
     this.executed = true;
   }
 
@@ -351,7 +374,10 @@ export class Nest {
         // 请求级/瞬态 provider 跳过急切通道：它们没有「启动期」——强制实例化
         // 只会造出 ctx=undefined 的半实例污染单例容器（请求级实例的物化时刻
         // 在请求帧内，由 resolveForRequest 负责；其启动期钩子语义随 v1 暂缺）
-        if (typeof def === "function" && effectiveScope(def) !== Scope.DEFAULT) {
+        if (
+          typeof def === "function" &&
+          effectiveScope(def) !== Scope.DEFAULT
+        ) {
           continue;
         }
         const inst: any = await this.resolveProviderInstance(def, module); // ① 确保实例化

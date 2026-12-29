@@ -61,6 +61,11 @@ async function bootstrap() {
     { msg: "SIGTERM/SIGINT → 优雅下线（onModuleDestroy → server.close()）" },
     "bootstrap",
   );
+
+  // 换日志槽：此后框架消费点（nest.assemble 装配日志等）走 DI 里的同一份实现。
+  // 必须在 listen 之后——LoggerService 实例是装配的产物（execute 内物化），
+  // 装配期日志结构上只能走 ConsoleLogger 兜底（鸡生蛋：不能用还没出生的实例报它的出生过程）
+  app.useLogger(app.get(LoggerService));
 }
 
 if (process.argv[2] === "serve") {

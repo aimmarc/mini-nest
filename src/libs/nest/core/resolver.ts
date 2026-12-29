@@ -10,7 +10,12 @@ import {
   Token,
 } from "../types";
 import { ModuleContainer } from "../ioc/container";
-import { assertParamType, effectiveScope, findDefinition, readProviders } from "./metadata";
+import {
+  assertParamType,
+  effectiveScope,
+  findDefinition,
+  readProviders,
+} from "./metadata";
 
 /**
  * 运行时 DI 引擎：token 物化（useValue / useFactory / useClass / useExisting）
@@ -23,6 +28,29 @@ export class Resolver {
   private moduleContainers = new Map<Constructor<any>, ModuleContainer>();
   /** 可见性名册缓存：启动期预计算，解析期只查不算 */
   private rosterCache = new Map<Constructor<any>, ModuleRosters>();
+
+  /**
+   * 容器级运行时查找（app.get 的底层）：全图逐模块翻找 token。
+   *
+   * 有意绕过注入期可见性铁律——它是逃生通道（引导期 useLogger / 测试 / 框架集成点），
+   * 不是业务装配路径；业务依赖仍必须走构造注入的可见性校验。
+   * token 出现在多个模块时按图扫描顺序取首个命中（启动期确定性，非运行时随机）。
+   * 未找到 fail-fast 抛错：静默返回 null 会让 useLogger(null) 这类调用变成无声降级。
+   */
+  get<T = any>(providerKey: Token): T {
+    const container = [...this.moduleContainers.values()].find((c) =>
+      c.has(providerKey),
+    );
+    if (!container) {
+      // 类 token 只报名字（打整个类体没法看）；注意 controller 不在容器里（走路由不走 DI）
+      const label =
+        typeof providerKey === "function" ? providerKey.name : String(providerKey);
+      throw new Error(
+        `[nest] get: token ${label} 未在任何模块的容器中登记（检查是否已 execute/listen 完成装配；controller 不经容器，勿用 get 获取）`,
+      );
+    }
+    return container.get(providerKey) as T;
+  }
 
   // ── 启动期登记（由 executor 编排调用）─────────────────────────────────────
 
