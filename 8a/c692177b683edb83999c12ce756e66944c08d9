@@ -1,0 +1,34 @@
+src/index.ts
+  h_cf3d1ed8e2b93c 64,68
+  h_cf3d1ed8e2b93c 65-67
+src/libs/nest/core/executor.ts
+  h_cf3d1ed8e2b93c 14,30,65
+  h_cf3d1ed8e2b93c 96-110,221-225,377-380
+src/libs/nest/core/logger.ts
+  h_cf3d1ed8e2b93c 1-13
+  h_cf3d1ed8e2b93c 14-51
+src/libs/nest/core/resolver.ts
+  h_cf3d1ed8e2b93c 15,17,32-39
+  h_cf3d1ed8e2b93c 13-14,16,18,40-54
+src/app.controller.ts
+  h_cf3d1ed8e2b93c 72
+package-lock.json
+  h_cf3d1ed8e2b93c 20,74-79,918-926,2206-2214,2269-2305,2395-2410,2463-2468,2575-2580,2703-2711,2840-2857,2895-2906
+package.json
+  h_cf3d1ed8e2b93c 24
+src/libs/nest/index.ts
+  h_cf3d1ed8e2b93c 20
+src/tests/framework-logger.test.ts
+  h_cf3d1ed8e2b93c 1-98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8ac692177b683edb83999c12ce756e66944c08d9",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
