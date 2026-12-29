@@ -1,0 +1,17 @@
+src/libs/nest/types.ts
+  h_cf3d1ed8e2b93c 343-346
+  h_cf3d1ed8e2b93c 347-365
+src/modules/logger/logger.service.ts
+  h_cf3d1ed8e2b93c 16,23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "79ee4f9951da81f23475f8f2fa9d30971190fe24",
+  "prompts": {},
+  "humans": {
+    "h_cf3d1ed8e2b93c": {
+      "author": "niko.wen <niko.wen@ly.com>"
+    }
+  }
+}
