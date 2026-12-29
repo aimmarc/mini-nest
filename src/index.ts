@@ -18,6 +18,7 @@ import { LoggerService } from "./modules/logger/logger.service";
 import { Logger2Service } from "./modules/logger/logger2.service";
 import { runWithTrace } from "./modules/logger/trace.context";
 import session from "koa-session";
+import { RedisSessionStore } from "./modules/session/redis-session.store";
 
 async function bootstrap() {
   const app = Nest.create(AppModule, {
@@ -39,17 +40,19 @@ async function bootstrap() {
   // ── Koa 生态挂载（对齐真 Nest app.use(express-session(...)) 的姿势）──
   // koa-session 需要真实例：session(opts, app.koa) 挂 app.context，签名 cookie 要 app.keys。
   // 必须在 listen() 之前 use —— 路由挂载在 listen 内，外层才能包住全部路由。
-  // 生产换 Redis store：session({ store: { get, set, destroy } }, app.koa)
+  // 外部 store 模式：cookie 只放 session id，数据在 Redis（登录失效/多实例共享的前提）。
+  // store 用惰性工厂——session 中间件挂在装配前，但 store 方法只在请求期被调用
+  // （listen 之后），届时再从 DI 解析 REDIS_CLIENT，与缓存模块共用同一连接。
   app.koa.keys = ["mini-nest-secret-key"];
 
   app.use(
     session(
       {
-        key: "koa.sess", // Cookie 名称
+        key: "koa.sess", // Cookie 名称（此时只承载 session id）
         maxAge: 86400000, // 有效期：1天（毫秒）
         httpOnly: true,
-        signed: true, // 默认开启签名
-        secure: false, // 生产环境 HTTPS 下设为 true
+        signed: true, // 签名 cookie：防伪造 id
+        store: new RedisSessionStore(() => app.get("REDIS_CLIENT")),
       },
       app.koa, // 官方出口 getter（app.app 裸字段不再用）
     ),

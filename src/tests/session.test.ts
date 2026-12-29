@@ -190,3 +190,72 @@ test("session：登出销毁 → 原 cookie 再访 whoami 为空", async () => {
     assert.equal((await me.json() as any).userId, null);
   });
 });
+
+// ── RedisSessionStore 单元用例（FakeRedis 模拟 ioredis，不依赖真实 Redis）──
+
+import { RedisSessionStore } from "../modules/session/redis-session.store";
+
+/** ioredis 子集模拟：get / set k v [EX ttl] / del */
+class FakeRedis {
+  data = new Map<string, string>();
+  async get(k: string): Promise<string | null> {
+    return this.data.get(k) ?? null;
+  }
+  async set(k: string, v: string, ...rest: any[]): Promise<any> {
+    // 简化：EX ttl 只记录不真计时（fake 无需真实过期）
+    if (rest[0] === "EX" && typeof rest[1] === "number" && rest[1] <= 0) {
+      throw new Error("invalid expire"); // 边界校验样本
+    }
+    this.data.set(k, v);
+    return "OK";
+  }
+  async del(k: string): Promise<any> {
+    return this.data.delete(k) ? 1 : 0;
+  }
+}
+
+test("RedisSessionStore：set/get 往返——JSON 序列化落 Redis，键带 sess: 前缀", async () => {
+  const fake = new FakeRedis();
+  const store = new RedisSessionStore(() => fake as any);
+  await store.set("abc123", { userId: "u-1001", _expire: 999 }, 86400000);
+
+  // 键空间：sess: 前缀与缓存键隔离
+  assert.ok(fake.data.has("sess:abc123"));
+  // 值是合法 JSON，解析后数据保真
+  const raw = fake.data.get("sess:abc123")!;
+  assert.deepEqual(JSON.parse(raw), { userId: "u-1001", _expire: 999 });
+
+  const back = await store.get("abc123");
+  assert.deepEqual(back, { userId: "u-1001", _expire: 999 });
+});
+
+test("RedisSessionStore：get miss → undefined（新会话）；destroy 后 → miss", async () => {
+  const fake = new FakeRedis();
+  const store = new RedisSessionStore(() => fake as any);
+
+  assert.equal(await store.get("no-such"), undefined); // miss 即新会话语义
+
+  await store.set("s1", { views: 1 }, 60000);
+  await store.destroy("s1");
+  assert.equal(await store.get("s1"), undefined); // 登出即失效的存储层前提
+});
+
+test("RedisSessionStore：Redis 故障降级——get 返回 undefined 不抛、set 静默跳过", async () => {
+  const broken = {
+    async get(): Promise<string | null> {
+      throw new Error("connection refused");
+    },
+    async set(): Promise<any> {
+      throw new Error("connection refused");
+    },
+    async del(): Promise<any> {
+      throw new Error("connection refused");
+    },
+  };
+  const store = new RedisSessionStore(() => broken as any);
+
+  // 会话是登录态依赖，但 Redis 抖动时降级为"全员重新登录"好过整站 500
+  assert.equal(await store.get("any"), undefined);
+  await assert.doesNotReject(() => store.set("any", { a: 1 }, 60000));
+  await assert.doesNotReject(() => store.destroy("any"));
+});
