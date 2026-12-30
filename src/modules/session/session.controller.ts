@@ -1,5 +1,7 @@
 import type { Context } from "koa";
-import { Controller, Ctx, Get, Post } from "../../libs/nest";
+import { Controller, Ctx, Get, Post, UseGuards } from "../../libs/nest";
+import { SessionAuthGuard } from "../auth/auth.guard";
+import { getRequestUser } from "../logger/trace.context";
 
 /**
  * koa-session 集成演示：session 机制（cookie 签名/TTL/惰性写回）全部
@@ -23,6 +25,7 @@ export class SessionController {
   login(@Ctx() ctx: Context) {
     ctx.session!.userId = "u-1001";
     ctx.session!.username = "aimmarc";
+    ctx.session!.role = "admin"; // RBAC 演示：session 方案的角色随登录态下发
     return { code: 200, userId: ctx.session!.userId };
   }
 
@@ -41,5 +44,16 @@ export class SessionController {
   logout(@Ctx() ctx: Context) {
     ctx.session = null;
     return { code: 200, message: "session destroyed" };
+  }
+
+  /**
+   * session 策略受保护端点：@UseGuards(SessionAuthGuard) 与 JWT 侧
+   * @UseGuards(JwtAuthGuard) 同构——同一个 AuthGuard 工厂按名取策略，
+   * 未登录 401，登录态产物进 ctx.state.user + ALS（getSessionUser 同源）。
+   */
+  @UseGuards(SessionAuthGuard)
+  @Get("/me")
+  me() {
+    return { code: 200, user: getRequestUser() };
   }
 }

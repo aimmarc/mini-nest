@@ -11,6 +11,7 @@ import {
   MiddlewareConsumer,
   MiniNestModule,
   Module,
+  ServeStaticModule,
 } from "./libs/nest";
 import { AppService } from "./app.service";
 import { UserModule } from "./modules/user/user.module";
@@ -31,6 +32,8 @@ import { IdempotentModule } from "./modules/idempotent/idempotent.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { SessionModule } from "./modules/session/session.module";
 import { PageModule } from "./modules/page/page.module";
+import { TokenScopeModule } from "./modules/token-scope/token-scope.module";
+import { join } from "path";
 
 @Module({
   controllers: [AppController],
@@ -63,6 +66,7 @@ import { PageModule } from "./modules/page/page.module";
     AuthModule, // JWT 认证：AuthGuard('jwt') 工厂守卫 + @Public 豁免 + ALS 当前用户
     SessionModule, // session 演示：机制在底座（koa-session），业务层 @Ctx() 拿 ctx.session
     PageModule, // view 层演示：方法级 @Render + session 登录态联动导航栏
+    TokenScopeModule, // token 解析五场景演示：同名依赖注入时「注入的是哪一个」（/tokens/* 端点）
     LoggerModule,
     ConfigModule.forRoot({
       isGlobal: true,
@@ -71,6 +75,11 @@ import { PageModule } from "./modules/page/page.module";
       load: [mysqlConfig],
     }),
     DBModule.forRootAsync(),
+    // 声明式静态资源（对齐真 Nest @nestjs/serve-static）：/assets/* ← public/
+    // __dirname 在构建后是 dist/，".."/public = 项目根 public/（不受 cwd 影响）
+    ServeStaticModule.forRoot({
+      rootPath: join(__dirname, "..", "public"),
+    }),
   ],
 })
 export class AppModule implements MiniNestModule {

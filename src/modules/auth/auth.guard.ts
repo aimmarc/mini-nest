@@ -43,3 +43,6 @@ export function AuthGuard(strategyName: string) {
 
 /** 项目内共享同一实例：多处 @UseGuards(JwtAuthGuard) 引用同一个类，DI 单例不裂 */
 export const JwtAuthGuard = AuthGuard("jwt");
+
+/** session 侧同构出口：与 JwtAuthGuard 用法完全一致，按名切换认证方案 */
+export const SessionAuthGuard = AuthGuard("session");

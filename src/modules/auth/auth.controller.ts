@@ -8,6 +8,8 @@
 import { Body, Controller, Get, HttpError, Post, UseGuards } from "../../libs/nest";
 import { JwtAuthGuard } from "./auth.guard";
 import { Public } from "./public.decorator";
+import { Roles } from "./roles.decorator";
+import { RolesGuard } from "./roles.guard";
 import { signJwt } from "./jwt.util";
 import { getRequestUser } from "../logger/trace.context";
 
@@ -16,6 +18,7 @@ const DEMO_USER = {
   username: "aimmarc",
   password: "123456",
   sub: "u_1",
+  role: "admin", // RBAC 演示：签发进 token，RolesGuard 按此比对
 };
 
 @Controller
@@ -32,7 +35,11 @@ export class AuthController {
     }
     return {
       token: signJwt(
-        { sub: DEMO_USER.sub, username: DEMO_USER.username },
+        {
+          sub: DEMO_USER.sub,
+          username: DEMO_USER.username,
+          role: DEMO_USER.role,
+        },
         3600,
       ),
       tokenType: "Bearer",
@@ -43,5 +50,19 @@ export class AuthController {
   @Get("/auth/me")
   me() {
     return { user: getRequestUser() };
+  }
+
+  /**
+   * RBAC 演示：类级 JwtAuthGuard（认证）先于方法级 RolesGuard（授权）执行——
+   * 401（未认证）与 403（已认证但角色不符）两级语义分层。
+   */
+  @UseGuards(RolesGuard)
+  @Roles("admin")
+  @Get("/auth/admin/stats")
+  adminStats() {
+    return {
+      secret: "仅 admin 角色可见",
+      requestedBy: getRequestUser<{ username?: string }>()?.username,
+    };
   }
 }

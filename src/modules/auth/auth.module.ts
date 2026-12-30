@@ -7,12 +7,14 @@
  */
 import { Module } from "../../libs/nest";
 import { AuthController } from "./auth.controller";
-import { JwtAuthGuard } from "./auth.guard";
+import { JwtAuthGuard, SessionAuthGuard } from "./auth.guard";
+import { RolesGuard } from "./roles.guard";
 import "./jwt.strategy"; // import 副作用：注册 "jwt" 策略进全局注册表
+import "./session.strategy"; // import 副作用：注册 "session" 策略进全局注册表
 
 @Module({
   controllers: [AuthController],
-  providers: [JwtAuthGuard],
-  exports: [JwtAuthGuard], // 供外部模块（AppController 的方法级守卫）可见性使用
+  providers: [JwtAuthGuard, SessionAuthGuard, RolesGuard],
+  exports: [JwtAuthGuard, SessionAuthGuard, RolesGuard], // 供外部模块（AppController / SessionModule 的守卫）可见性使用
 })
 export class AuthModule {}
