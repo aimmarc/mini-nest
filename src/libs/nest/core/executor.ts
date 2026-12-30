@@ -1,10 +1,12 @@
 import Koa from "koa";
 import type { Server } from "node:http";
 import {
+  CanActivate,
   Constructor,
   ExceptionFilter,
   ExportedEntry,
   FilterRef,
+  GuardRef,
   ProviderDefinition,
   METADATA_KEYS,
   Scope,
@@ -12,6 +14,8 @@ import {
   MiniNestModule,
   NestCreateOptions,
   LoggerService,
+  ServeStaticConfig,
+  ViewEngineOptions,
 } from "../types";
 import { Resolver } from "./resolver";
 import { assertModuleIntegrity } from "./integrity";
@@ -28,6 +32,8 @@ import {
 import { mountRoutes, registerRoutes } from "./router";
 import { MiddlewareConsumerImpl, MiddlewareBucket } from "./middleware";
 import { ConsoleLogger } from "./logger";
+import { buildServeStaticMiddleware } from "../http/serve-static";
+import views from "koa-views";
 
 /**
  * Nest 应用与执行器：对齐真 Nest 的应用形态 + 启动期编排。
@@ -62,12 +68,19 @@ export class Nest {
   private readonly globalFilterRefs: FilterRef[];
   /** 全局 filter 实例桶：mountRoutes 的异常兜底消费（局部 filter 之后殿后询问） */
   private globalFilters: ExceptionFilter[] = [];
+  /** 全局守卫类引用/实例：启动期按根模块语境物化（与 globalFilterRefs 同模式） */
+  private readonly globalGuardRefs: GuardRef[];
+  /** 全局守卫实例桶：mountRoutes 消费——每条路由的守卫链最前面 */
+  private globalGuards: CanActivate[] = [];
   private logger: LoggerService = new ConsoleLogger();
+  /** 模板引擎挂载标记：一个应用只允许一个 view 引擎（真 Nest setViewEngine 同语义） */
+  private viewEngineMounted = false;
 
   constructor(app: Koa, options: NestCreateOptions = {}) {
     this.app = app;
     this.shutdownHooks = options.shutdownHooks ?? false;
     this.globalFilterRefs = options.globalFilters ?? [];
+    this.globalGuardRefs = [...(options.globalGuards ?? [])];
   }
 
   /**
@@ -111,6 +124,70 @@ export class Nest {
    */
   useLogger(logger: LoggerService) {
     if (logger) this.logger = logger;
+  }
+
+  /**
+   * 全局守卫（对齐真 Nest app.useGlobalGuards(...)）：对所有路由生效，
+   * 执行顺序最先——先于类级/方法级守卫。类引用走 DI 链物化（可见性校验按
+   * 根模块语境，与全局 filter 同规则），实例直用（DI 依赖不解析）。
+   * 典型用法：useGlobalGuards(JwtAuthGuard) → 全站默认鉴权 + @Public 豁免。
+   */
+  useGlobalGuards(...guards: GuardRef[]): this {
+    this.assertMutable("useGlobalGuards");
+    this.globalGuardRefs.push(...guards);
+    return this;
+  }
+
+  // ── 平台门面（对齐真 Nest NestExpressApplication 的类型化应用 API）──────────
+  // Koa 生态包（koa-static / koa-views）收编进框架内部，用户只见意图不见实现：
+  // "目录 → 托管" 与 "引擎 → 渲染" 是意图，中间件怎么挂是框架的事。
+  // 语义约束同 use()：必须在 listen() 前——洋葱层在路由挂载后闭合。
+
+  /**
+   * 命令式静态资源托管（对齐真 Nest app.useStaticAssets(path, options)）。
+   * 声明式路线见 ServeStaticModule.forRoot()——两者底层同一中间件编译器。
+   */
+  useStaticAssets(rootPath: string, options?: ServeStaticConfig["options"]): this {
+    this.assertMutable("useStaticAssets");
+    this.app.use(buildServeStaticMiddleware({ rootPath, options }));
+    return this;
+  }
+
+  /**
+   * 挂载模板引擎（对齐真 Nest app.setViewEngine(engineOrOptions)）：
+   * 传引擎名（"ejs"）即得默认根目录下的全默认配置；传对象可自定义 root
+   * 与 koa-views 其余选项。@Render 的渲染（ctx.render）由此获得支撑。
+   */
+  setViewEngine(engineOrOptions: string | ViewEngineOptions): this {
+    this.assertMutable("setViewEngine");
+    if (this.viewEngineMounted) {
+      throw new Error(
+        "setViewEngine 重复挂载：一个应用只允许一个模板引擎（真 Nest 同语义）",
+      );
+    }
+    const { engine, root = "./src/views", ...rest } =
+      typeof engineOrOptions === "string"
+        ? { engine: engineOrOptions }
+        : engineOrOptions;
+    if (!engine) {
+      throw new Error(
+        "setViewEngine 需要引擎名（如 setViewEngine('ejs') 或 { engine: 'ejs' }）",
+      );
+    }
+    // koa-views 以 extension 定引擎与默认扩展名——engine 传进去一箭双雕
+    this.app.use(views(root, { extension: engine, ...rest } as any));
+    this.viewEngineMounted = true;
+    return this;
+  }
+
+  /** 平台门面的时序防线：装配（路由挂载）之后洋葱层已闭合，再挂永远在分发器内侧 */
+  private assertMutable(method: string): void {
+    if (this.executed) {
+      throw new Error(
+        `${method} 必须在 listen()/execute() 之前调用——路由挂载后 Koa 洋葱层已闭合，` +
+          `后挂的中间件位于分发器内侧，永远匹配不到请求`,
+      );
+    }
   }
 
   /** 容器级运行时查找（escape hatch）：全图翻找 token，绕过注入期可见性（见 resolver.get） */
@@ -205,6 +282,18 @@ export class Nest {
           ) as ExceptionFilter)
         : ref,
     );
+    // 全局守卫：与全局 filter 同模式物化（类引用走 DI，实例直用）——
+    // 执行顺序在路由守卫链最前面，可见性校验按根模块语境
+    this.globalGuards = this.globalGuardRefs.map((ref) =>
+      typeof ref === "function"
+        ? (this.resolver.resolveClassInstance(
+            ref as Constructor<CanActivate>,
+            root,
+            this.resolver.collectRosters(root),
+            new Set(),
+          ) as CanActivate)
+        : ref,
+    );
     const { localMiddleware, globalMiddleware } =
       this.collectMiddleware(modules);
     // 阶段四：路由注册 + 挂载（HTTP 层）
@@ -221,7 +310,18 @@ export class Nest {
         ),
       )
       .flat();
-    mountRoutes(this.app, routes, this.resolver, this.globalFilters);
+    // 声明式静态资源（ServeStaticModule.forRoot）：沿 imports 图发现的配置
+    // 在分发器挂载前落洋葱层——静态路径不是路由，必须靠外层前缀自证命中。
+    // 每处 forRoot 一个独立配置（互不影响），多个并存按扫描序挂载
+    for (const module of modules) {
+      for (const config of readList<ServeStaticConfig>(
+        module,
+        METADATA_KEYS.serveStatic,
+      )) {
+        this.app.use(buildServeStaticMiddleware(config));
+      }
+    }
+    mountRoutes(this.app, routes, this.resolver, this.globalFilters, this.globalGuards);
     // 阶段五：应用就绪钩子——全部就绪、尚未监听（listen 在 execute 之后才发生）
     for (const inst of this.bootstrapHooks) {
       if (typeof inst.onApplicationBootstrap === "function") {
@@ -330,7 +430,13 @@ export class Nest {
       const entryMap = new Map<Constructor<any> | Token, ExportedEntry>();
       for (const source of readList(module, METADATA_KEYS.imports)) {
         for (const entry of expandExports(source)) {
-          entryMap.set(entry.provider, entry);
+          // 去重取首个命中：同 token 被两个 import 模块都导出时，imports 声明序
+          // 在前的赢。裸 Map.set 会因值覆盖悄悄变成「最后的 import 赢」——
+          // 显式锁 first-wins，与 multi 聚合声明序 / app.get 图序首中的
+          // 「启动期确定性」策略保持同一口径
+          if (!entryMap.has(entry.provider)) {
+            entryMap.set(entry.provider, entry);
+          }
         }
       }
       for (const entry of globalEntries) {
@@ -351,6 +457,9 @@ export class Nest {
    * 按 provider 定义形态确保实例存在（生命周期阶段的核心动作）：
    * 容器是惰性的——没人注入的 provider 到启动为止从未实例化过，钩子会漏跑，
    * 所以这里对每种形态都强制物化（全部走缓存，已实例化的直接命中）。
+   * 此刻 prepareFactories 已跑完两遍，所有 token 定义均已物化入容器——
+   * useClass / useExisting 条目也统一走 resolveFactory 查缓存（此前这两个
+   * 形态返回 null，它们的实例钩子从未被跑过——顺手补齐的缺口）。
    */
   private async resolveProviderInstance(
     def: any,
@@ -368,8 +477,12 @@ export class Nest {
     if ("useValue" in def) {
       return def.useValue; // ② 值 provider：无实例无钩子
     }
-    if ("useFactory" in def) {
-      // ③ 工厂形态：prepareFactories 已物化 → 容器缓存命中
+    if (
+      "useFactory" in def ||
+      "useClass" in def ||
+      "useExisting" in def
+    ) {
+      // ③④⑤ 工厂/实现类/别名形态：启动期已物化 → 容器缓存命中（multi token 得数组）
       return this.resolver.resolveFactory(def.provide, module, new Set());
     }
     return null;
@@ -379,7 +492,13 @@ export class Nest {
   private async runLifecycleHooks(modules: Constructor<any>[]) {
     // modules 已是扫描图顺序（最深层先、根最后）——启动相顺序即此序，终止相取镜像
     for (const module of modules) {
-      const providers = readList(module, METADATA_KEYS.providers);
+      const providers = readList<Constructor<any> | ProviderDefinition>(
+        module,
+        METADATA_KEYS.providers,
+      );
+      // multi 同 token 的多条目聚合解析只发生一次（首个条目物化全部并缓存），
+      // 钩子按「去重后的 token」跑一轮，后续条目跳过——否则同一实例钩子重复执行
+      const processedMultiTokens = new Set<Token>();
       for (const def of providers) {
         // 请求级/瞬态 provider 跳过急切通道：它们没有「启动期」——强制实例化
         // 只会造出 ctx=undefined 的半实例污染单例容器（请求级实例的物化时刻
@@ -390,19 +509,29 @@ export class Nest {
         ) {
           continue;
         }
+        const isMulti =
+          typeof def === "object" && "provide" in def && def.multi === true;
+        if (isMulti) {
+          if (processedMultiTokens.has(def.provide)) continue;
+          processedMultiTokens.add(def.provide);
+        }
         const inst: any = await this.resolveProviderInstance(def, module); // ① 确保实例化
-        if (typeof inst?.onModuleInit === "function") {
-          await inst.onModuleInit(); // ② ③ 约定方法检测 + await——可延迟启动
-        }
-        if (typeof inst?.onApplicationBootstrap === "function") {
-          this.bootstrapHooks.push(inst);
-        }
-        if (
-          typeof inst?.onModuleDestroy === "function" ||
-          typeof inst?.beforeApplicationShutdown === "function" ||
-          typeof inst?.onApplicationShutdown === "function"
-        ) {
-          this.destroyHooks.push(inst);
+        // multi token 的容器值是聚合数组——钩子逐成员跑；单值形态包一层统一处理
+        const targets = isMulti && Array.isArray(inst) ? inst : [inst];
+        for (const target of targets) {
+          if (typeof target?.onModuleInit === "function") {
+            await target.onModuleInit(); // ② ③ 约定方法检测 + await——可延迟启动
+          }
+          if (typeof target?.onApplicationBootstrap === "function") {
+            this.bootstrapHooks.push(target);
+          }
+          if (
+            typeof target?.onModuleDestroy === "function" ||
+            typeof target?.beforeApplicationShutdown === "function" ||
+            typeof target?.onApplicationShutdown === "function"
+          ) {
+            this.destroyHooks.push(target);
+          }
         }
       }
     }
@@ -415,7 +544,9 @@ export class Nest {
    * - 两遍物化：第一遍 value/factory（纯取值），第二遍 class/existing（可能实例化类）
    *   —— 保证类构造器里 @Inject factory token 时，factory 已全部就位
    * - 遍历顺序无关紧要：A inject B 时递归会先解析 B 并缓存，轮到 B 时缓存直接命中
-   * - chain 全局共享（不按调用重建）：token 间跨模块、跨注入点成环时启动期即报
+   * - chain 全局共享（不按调用重建）：token 间跨模块、跨注入点成环时启动期即报；
+   *   解析完成即出链（resolver 侧 delete）——防环只针对「进行中」的引用，
+   *   同名 token 在不同模块各自解析互不受残留影响
    */
   private async prepareFactories(modules: Constructor<any>[]): Promise<void> {
     const chain = new Set<Token>();
@@ -436,6 +567,7 @@ export class Nest {
               (entry as ProviderDefinition).provide,
               module,
               chain,
+              deferClass, // 透传当前遍的相位：类条目延后到第二遍实例化
             );
           } catch (err) {
             throw new Error(

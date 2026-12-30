@@ -48,6 +48,20 @@ export function findDefinition(
   );
 }
 
+/**
+ * 收集模块自有 providers 中同 token 的全部定义条目（multi 聚合的素材）。
+ * findDefinition 只取首个命中，multi 需要的是「同 token 所有条目 + 声明序」。
+ */
+export function findDefinitions(
+  module: Constructor<any>,
+  token: Token,
+): ProviderDefinition[] {
+  return readProviders(module).filter(
+    (entry): entry is ProviderDefinition =>
+      typeof entry !== "function" && entry.provide === token,
+  );
+}
+
 /** 条目是否为模块类（模块条目 = re-export 转发）。
  *  参数放宽为 unknown：非函数（token 等）直接返回 false，
  *  绝不把原始类型递给 Reflect.getMetadata（它只接受 object，传原始类型即 TypeError） */

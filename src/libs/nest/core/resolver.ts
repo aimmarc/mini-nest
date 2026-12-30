@@ -14,6 +14,7 @@ import {
   assertParamType,
   effectiveScope,
   findDefinition,
+  findDefinitions,
   readProviders,
 } from "./metadata";
 
@@ -28,6 +29,19 @@ export class Resolver {
   private moduleContainers = new Map<Constructor<any>, ModuleContainer>();
   /** 可见性名册缓存：启动期预计算，解析期只查不算 */
   private rosterCache = new Map<Constructor<any>, ModuleRosters>();
+  /**
+   * multi 聚合的工作区（跨 prepareFactories 两遍物化的暂存）：
+   * key = 模块类 → token → 聚合状态。值条目在第一遍物化、类条目在第二遍，
+   * 全部就位后才把最终数组写进模块容器（中途不进缓存，避免半成品被消费）。
+   * 槽位按声明序预分配，跨遍物化不乱序；running 标记拦截聚合中的自引用环。
+   */
+  private multiAggregations = new Map<
+    Constructor<any>,
+    Map<
+      Token,
+      { defs: ProviderDefinition[]; values: unknown[]; filled: boolean[]; running: boolean }
+    >
+  >();
 
   /**
    * 容器级运行时查找（app.get 的底层）：全图逐模块翻找 token。
@@ -106,12 +120,44 @@ export class Resolver {
    * - await 链即拓扑序：inject 指向的依赖全部落地后本条目才物化（隐式拓扑排序）
    * - 缓存判断放在防环前：菱形依赖（已完成解析的 token 再次被引用）不会误报成环
    * - 仅在启动期 prepareFactories 内运行；消费期 resolveToken 查容器必然命中
+   *
+   * multi 分支：同 token 存在 multi 条目时走聚合解析（本模块自有 providers 收集，
+   * 对齐真 Nest 的模块局部语义）；混用 multi 与非 multi 即歧义注册，fail-fast。
+   *
+   * @param deferClass 当前是否处于 prepareFactories 的类条目遍（两遍物化的相位）：
+   *   类条目（useClass/useExisting）延后到第二遍实例化——保证类构造器注入的
+   *   factory token 已全部就位。递归调用（factory inject 等）透传当前相位。
    */
   async resolveFactory(
     token: Token,
     module: Constructor<any>,
     chain: Set<Token>,
+    deferClass = false,
   ): Promise<any> {
+    // 0. 同 token 多条定义的歧义防线（模块局部语义，两条对称 fail-fast）：
+    //    谓词作用在同一数组的「不同元素」上——混用时两个 some 同时为真，互斥的是
+    //    单个元素，不是命中集合。拍平写法让「先验歧义、再走聚合」一眼可见。
+    const ownDefs = findDefinitions(module, token);
+    const hasMulti = ownDefs.some((d) => d.multi === true);
+    const hasNonMulti = ownDefs.some((d) => d.multi !== true);
+    if (hasMulti && hasNonMulti) {
+      throw new Error(
+        `token "${String(token)}" 在 ${module.name} 中混用了 multi 与非 multi 定义 ` +
+          `（歧义注册）：同一 token 要么全部 multi（注入得数组），要么单条非 multi（注入得单值）`,
+      );
+    }
+    if (hasMulti) {
+      return this.resolveMulti(token, module, ownDefs, chain, deferClass);
+    }
+    // 重复非 multi：此前 findDefinition 静默取首个命中（声明序先赢），注入目标
+    // 不唯一却没有信号——收严为 fail-fast，与 multi 混用的歧义防线对称
+    if (ownDefs.length > 1) {
+      throw new Error(
+        `token "${String(token)}" 在 ${module.name} 中重复注册了 ${ownDefs.length} 条非 multi 定义 ` +
+          `（歧义注册）：注入目标不唯一，请合并为一条，或给需要聚合的条目统一加 multi: true`,
+      );
+    }
+
     // 1. 定位定义与归属：自有 providers 优先，其次可见性名册回源（imports 展开 ∪ @Global）
     const located = this.locateDefinition(token, module);
     if (!located) {
@@ -127,18 +173,82 @@ export class Resolver {
     const cached = container.get(token);
     if (cached !== undefined) return cached;
 
-    // 3. 防环：token 解析链上重复出现即报错
+    // 3. 防环：token 解析链上重复出现即报错。chain 全局共享（跨模块跨条目），
+    //    但「解析完成即出链」——防环只针对进行中的引用；否则同名字符串 token
+    //    在两个兄弟模块各注册一份时，后解析的一方会被前者的链上残留误报成环
     if (chain.has(token))
       throw new Error(
         `token 循环依赖: ${[...chain, token].map(String).join(" → ")}`,
       );
     chain.add(token);
-
-    // 4. 形态分发收口在 materialize（ProviderDefinition 的唯一消费点）；
-    //    依赖解析发生在 owner 上下文 —— 定义住在谁家，依赖就按谁家的可见性查
-    const value = await this.materialize(definition, owner, chain);
+    let value: any;
+    try {
+      // 4. 形态分发收口在 materialize（ProviderDefinition 的唯一消费点）；
+      //    依赖解析发生在 owner 上下文 —— 定义住在谁家，依赖就按谁家的可见性查
+      value = await this.materialize(definition, owner, chain, deferClass);
+    } finally {
+      chain.delete(token); // 完成/失败都出链：失败时也不让残留污染后续兄弟条目的解析
+    }
     container.append(token, value);
     return value;
+  }
+
+  /**
+   * multi 聚合解析：把本模块同 token 的全部 multi 条目按声明序物化成数组。
+   *
+   * 跨遍物化：prepareFactories 分两遍（先 value/factory 后 class/existing），
+   * 聚合数组用「槽位预分配 + filled 标记」记账——每遍只物化属于当前相位的条目，
+   * 全部就位才写进模块容器（终态）。中途的半成品不进缓存，消费方（生命周期
+   * 钩子、请求期查表）必然在两遍完成后才读容器，拿到的永远是完整数组。
+   */
+  private async resolveMulti(
+    token: Token,
+    module: Constructor<any>,
+    defs: ProviderDefinition[],
+    chain: Set<Token>,
+    deferClass: boolean,
+  ): Promise<unknown[]> {
+    const container = this.containerOf(module); // 聚合是模块局部语义，owner 即本模块
+    const cached = container.get(token);
+    if (cached !== undefined) return cached; // 聚合已完成（终态）
+
+    let ws = this.multiAggregations.get(module)?.get(token);
+    if (!ws) {
+      ws = {
+        defs,
+        values: new Array(defs.length),
+        filled: new Array(defs.length).fill(false),
+        running: false,
+      };
+      this.multiAggregations.set(module, (this.multiAggregations.get(module) ?? new Map()).set(token, ws));
+    }
+    if (ws.running) {
+      throw new Error(
+        `token "${String(token)}" 的 multi 聚合在解析中被再次引用（循环依赖：` +
+          `条目经 useExisting / factory inject 绕回了自身 token）`,
+      );
+    }
+    ws.running = true;
+    try {
+      for (let i = 0; i < defs.length; i++) {
+        if (ws.filled[i]) continue; // 前一遍已物化的槽位跳过
+        if (this.isClassLike(defs[i]) !== deferClass) continue; // 不属于当前遍
+        ws.values[i] = await this.materialize(defs[i], module, chain, deferClass);
+        ws.filled[i] = true;
+      }
+    } finally {
+      ws.running = false;
+    }
+    if (ws.filled.every(Boolean)) {
+      container.append(token, ws.values); // 全部就位 → 终态写容器
+      this.multiAggregations.get(module)!.delete(token); // 工作区退役
+    }
+    return container.get(token) ?? ws.values;
+  }
+
+  /** 条目是否为类形态（useClass / useExisting）——与 executor 两遍物化的相位划分同一规则 */
+  private isClassLike(def: ProviderDefinition): boolean {
+    return "useClass" in def || "useExisting" in def;
   }
 
   /**
@@ -155,6 +265,7 @@ export class Resolver {
     definition: ProviderDefinition,
     owner: Constructor<any>,
     chain: Set<Token>,
+    deferClass: boolean,
   ): Promise<unknown> {
     // useValue：常量直取（同样入容器，消费期统一查表）
     if ("useValue" in definition) return definition.useValue;
@@ -163,7 +274,7 @@ export class Resolver {
     if ("useFactory" in definition) {
       const deps = await Promise.all(
         (definition.inject ?? []).map((dep) =>
-          this.resolveFactory(dep, owner, chain),
+          this.resolveFactory(dep, owner, chain, deferClass),
         ),
       );
       return definition.useFactory(...deps);
@@ -194,7 +305,7 @@ export class Resolver {
         this.definitionVisible(target, owner)
       ) {
         // token 目标：递归 token 解析（别名 → 别名 → … → 终值；成环由共享 chain 报）
-        return this.resolveFactory(target, owner, chain);
+        return this.resolveFactory(target, owner, chain, deferClass);
       }
       // 类目标：走类解析链（可见性名册 + 类容器缓存），与 useClass 同层；
       // token 物化入口没有类祖先，chain 从空起
@@ -330,6 +441,16 @@ export class Resolver {
         `${target.name} 通过 @Inject 注入的 token "${String(token)}" ` +
           `未在 ${module.name} 的可见范围内注册` +
           `（自有 providers / imports 链 exports / @Global 均未命中）`,
+      );
+    }
+    // multi 聚合是模块局部语义（对齐真 Nest）：命中别的模块导出的 multi 定义时
+    // 不做跨模块聚合，fail-fast 指引消费方自行声明——静默拿到别家数组会让
+    // 「聚合范围 = 本模块 providers」这条铁律形同虚设
+    if (located.definition.multi === true && located.owner !== module) {
+      throw new Error(
+        `token "${String(token)}" 是 ${located.owner.name} 声明的 multi provider，` +
+          `${target.name}（${module.name}）不能经 imports 跨模块聚合注入。` +
+          `请在 ${module.name} 的 providers 中自行声明同名 multi 条目`,
       );
     }
     // 值归属声明方容器：own 命中时 owner === module，跨模块命中时切到 source

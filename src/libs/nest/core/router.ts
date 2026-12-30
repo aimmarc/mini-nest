@@ -48,7 +48,7 @@ async function resolveResponseBody(
   if (typeof render !== "function") {
     throw new HttpError(
       500,
-      `[nest] @Render 需要底座挂载 view 中间件（koa-views）提供 ctx.render——见 index.ts 的 app.use(views(...))`,
+      `[nest] @Render 需要挂载模板引擎提供 ctx.render——见启动入口的 app.setViewEngine("ejs")`,
     );
   }
   ctx.response.type = "html";
@@ -391,6 +391,7 @@ export function mountRoutes(
   routes: RouteEntry[],
   resolver: Resolver,
   globalFilters: ExceptionFilter[] = [],
+  globalGuards: CanActivate[] = [],
 ): void {
   app.use(bodyParser());
   app.use(async (ctx) => {
@@ -436,8 +437,9 @@ export function mountRoutes(
           return;
         }
         // 守卫链：顺序执行 + 短路——任一拒绝立即 403，后续守卫与 handler 不执行；
-        // 抛异常的守卫同样拒绝，落进下方 catch 统一格式化
-        for (const guard of entry.guards) {
+        // 抛异常的守卫同样拒绝，落进下方 catch 统一格式化。
+        // 全局守卫最先（对齐真 Nest global → class → method 的执行顺序）
+        for (const guard of [...globalGuards, ...entry.guards]) {
           const ok = await guard.canActivate({
             ctx,
             controller: target,

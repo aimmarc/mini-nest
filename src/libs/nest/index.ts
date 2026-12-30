@@ -15,6 +15,7 @@ export * from "./http/controller";
 export * from "./http/route";
 export * from "./http/param";
 export * from "./http/render";
+export * from "./http/serve-static";
 
 // 核心编排器
 export * from "./core/executor";

@@ -76,8 +76,16 @@ export interface InjectMeta {
 
 // ── 模块 ────────────────────────────────────────────────────
 
-/** 用 token 注册的非类提供者 */
-export type ProviderDefinition =
+/**
+ * 用 token 注册的非类提供者。
+ *
+ * multi 标记（对齐真 Nest multi providers）：同 token 可注册多条 multi: true
+ * 的定义，注入该 token 时得到「声明序聚合的数组」——策略模式/多插件登记的
+ * 标配形态。聚合是模块局部语义（对齐真 Nest）：只收集声明方模块自有 providers
+ * 里的同名条目，不支持经 exports 跨模块聚合（消费方需自行声明）。
+ * 混用 multi 与非 multi 同 token 注册 → 启动期 fail-fast（歧义注册）。
+ */
+export type ProviderDefinition = (
   | {
       provide: Token;
       /** factory 依赖的 token 列表：第 i 个 token 对应 useFactory 第 i 个参数 */
@@ -94,7 +102,8 @@ export type ProviderDefinition =
       provide: Token;
       /** 别名转发：解析时转投目标 token，与目标共享同一份值（不新建实例） */
       useExisting: Token;
-    };
+    }
+) & { multi?: boolean };
 
 /**
  * 模块可登记的提供者集合（providers 用）。
@@ -158,7 +167,36 @@ export const METADATA_KEYS = {
   catch: "__catch__",
   /** @Render 模板逻辑名（方法级，对齐真 Nest） */
   render: "__nest_render__",
+  /** ServeStaticModule.forRoot 的静态资源配置（声明式静态托管） */
+  serveStatic: "__nest_serve_static__",
 } as const;
+
+/**
+ * 静态资源托管配置（ServeStaticModule.forRoot / useStaticAssets 共用）。
+ * 底层写死 Koa 生态（koa-static）——对齐真 Nest：适配器内部实现是钉死的，
+ * 可插拔的是"API 姿势"（命令式 useStaticAssets / 声明式 ServeStaticModule）。
+ */
+export interface ServeStaticConfig {
+  /** 静态资源根目录（koa-static 的 root 参数） */
+  rootPath: string;
+  /** 挂载前缀：/serveRoot/x.js → rootPath/x.js（默认挂根路径） */
+  serveRoot?: string;
+  /** 透传 koa-static 的选项（maxAge / index / defer 等） */
+  options?: Record<string, unknown>;
+}
+
+/**
+ * 模板引擎配置（setViewEngine 的对象形态，对齐真 Nest setViewEngine(engineOrOptions)）。
+ * 底层写死 koa-views：engine 同时作为默认扩展名（koa-views 以扩展名解析引擎）。
+ */
+export interface ViewEngineOptions {
+  /** 模板引擎名（如 "ejs"），同时作为模板默认扩展名 */
+  engine: string;
+  /** 模板根目录，默认 "./src/views"（相对进程 cwd） */
+  root?: string;
+  /** 其余选项透传 koa-views（map / opts 等） */
+  [key: string]: unknown;
+}
 
 export interface CanActivate {
   canActivate(context: ExecutionContext): boolean | Promise<boolean>;
@@ -291,6 +329,12 @@ export interface NestCreateOptions {
   shutdownHooks?: boolean;
   /** 全局异常过滤器（catch-all 兜底等）：所有路由可见，询问顺序殿后于局部 filter */
   globalFilters?: FilterRef[];
+  /**
+   * 全局守卫：所有路由可见，执行顺序最先（先于类级/方法级守卫）。
+   * 典型用法：useGlobalGuards(AuthGuard("jwt")) → 全站默认鉴权，@Public 豁免——
+   * @Public 是否生效由守卫自身决定（AuthGuard 查它），框架不做特殊化。
+   */
+  globalGuards?: GuardRef[];
 }
 
 /** 启动相：宿主模块依赖全部解析完成后触发；返回 Promise 被 await，可延迟整个应用启动 */
