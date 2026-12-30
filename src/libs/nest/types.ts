@@ -335,6 +335,21 @@ export interface NestCreateOptions {
    * @Public 是否生效由守卫自身决定（AuthGuard 查它），框架不做特殊化。
    */
   globalGuards?: GuardRef[];
+  /**
+   * 全局拦截器：所有路由可见，位于洋葱链最外层（先于类级/方法级拦截器）。
+   * 典型用法：globalInterceptors: [TrafficInterceptor] → 全站流量采集。
+   * 注意拦截器在守卫之后执行——被守卫/中间件短路的请求不经过拦截器，
+   * 流量统计天然不含未通过准入的请求（对齐真 Nest 请求生命周期）。
+   */
+  globalInterceptors?: InterceptorRef[];
+  /**
+   * 进程级错误钩子：接管 uncaughtException / unhandledRejection——
+   * 结构化 fatal 日志（含 kind 与错误详情）后，uncaughtException 走完整
+   * 优雅下线序列再退出进程；unhandledRejection 只记录不退出（Node 15+
+   * 默认行为是崩溃，注册处理器后改为「记录 + 存活」，给上层留处置权）。
+   * 默认关闭（对齐 shutdownHooks 的显式开启惯例）。
+   */
+  errorHooks?: boolean;
 }
 
 /** 启动相：宿主模块依赖全部解析完成后触发；返回 Promise 被 await，可延迟整个应用启动 */

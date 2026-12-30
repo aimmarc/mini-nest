@@ -392,6 +392,7 @@ export function mountRoutes(
   resolver: Resolver,
   globalFilters: ExceptionFilter[] = [],
   globalGuards: CanActivate[] = [],
+  globalInterceptors: MiniNestInterceptor[] = [],
 ): void {
   app.use(bodyParser());
   app.use(async (ctx) => {
@@ -421,6 +422,7 @@ export function mountRoutes(
       ctx.state.route = {
         controller: target.constructor,
         handler: entry.routeInfo.name,
+        url: entry.url, // 路由模板（:param 未展开）——流量采集按模板打标签，防真实路径高基数
       };
       try {
         // 中间件链：顺序执行；中间件终结响应即短路
@@ -453,9 +455,14 @@ export function mountRoutes(
         }
         // 拦截器链：环绕"管道/DTO 校验 → handler"整段——前置段在守卫之后、
         // 参数装配之前执行；await next() 的落定值是 handler 返回值，可改写。
+        // 全局拦截器在最外层（global → class → method，对齐真 Nest 生命周期），
+        // 流量采集等全站横切因此只记「通过准入的请求」——守卫/中间件短路的
+        // 请求在进入拦截器链之前就已返回
         // 返回值（可能已被变换）直接写响应；下游抛错穿透到下方 catch 统一兜底
-        const result = await runInterceptors(entry.interceptors, ctx, () =>
-          target[entry.routeInfo.name](ctx),
+        const result = await runInterceptors(
+          [...globalInterceptors, ...entry.interceptors],
+          ctx,
+          () => target[entry.routeInfo.name](ctx),
         );
         ctx.body = await resolveResponseBody(target, entry.routeInfo, ctx, result);
       } catch (err) {

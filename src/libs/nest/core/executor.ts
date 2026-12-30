@@ -7,6 +7,8 @@ import {
   ExportedEntry,
   FilterRef,
   GuardRef,
+  InterceptorRef,
+  MiniNestInterceptor,
   ProviderDefinition,
   METADATA_KEYS,
   Scope,
@@ -72,6 +74,12 @@ export class Nest {
   private readonly globalGuardRefs: GuardRef[];
   /** 全局守卫实例桶：mountRoutes 消费——每条路由的守卫链最前面 */
   private globalGuards: CanActivate[] = [];
+  /** 全局拦截器类引用/实例：与守卫同模式，洋葱链最外层（流量采集等全站横切） */
+  private readonly globalInterceptorRefs: InterceptorRef[];
+  /** 全局拦截器实例桶：mountRoutes 消费——global → class → method */
+  private globalInterceptors: MiniNestInterceptor[] = [];
+  /** 进程级错误钩子开关：uncaughtException / unhandledRejection 兜底 */
+  private readonly errorHooks: boolean;
   private logger: LoggerService = new ConsoleLogger();
   /** 模板引擎挂载标记：一个应用只允许一个 view 引擎（真 Nest setViewEngine 同语义） */
   private viewEngineMounted = false;
@@ -81,6 +89,8 @@ export class Nest {
     this.shutdownHooks = options.shutdownHooks ?? false;
     this.globalFilterRefs = options.globalFilters ?? [];
     this.globalGuardRefs = [...(options.globalGuards ?? [])];
+    this.globalInterceptorRefs = [...(options.globalInterceptors ?? [])];
+    this.errorHooks = options.errorHooks ?? false;
   }
 
   /**
@@ -135,6 +145,18 @@ export class Nest {
   useGlobalGuards(...guards: GuardRef[]): this {
     this.assertMutable("useGlobalGuards");
     this.globalGuardRefs.push(...guards);
+    return this;
+  }
+
+  /**
+   * 全局拦截器（对齐真 Nest app.useGlobalInterceptors(...)）：对所有路由生效，
+   * 洋葱链最外层——先于类级/方法级拦截器。类引用走 DI 链物化（可见性校验按
+   * 根模块语境，与全局守卫同规则），实例直用。
+   * 典型用法：useGlobalInterceptors(TrafficInterceptor) → 全站流量采集。
+   */
+  useGlobalInterceptors(...interceptors: InterceptorRef[]): this {
+    this.assertMutable("useGlobalInterceptors");
+    this.globalInterceptorRefs.push(...interceptors);
     return this;
   }
 
@@ -213,6 +235,7 @@ export class Nest {
     }
     this.server = this.app.listen(port);
     if (this.shutdownHooks) this.enableShutdownHooks();
+    if (this.errorHooks) this.enableErrorHooks();
     return this.server;
   }
 
@@ -249,6 +272,31 @@ export class Nest {
     };
     process.once("SIGTERM", () => shutdown("SIGTERM"));
     process.once("SIGINT", () => shutdown("SIGINT"));
+  }
+
+  /**
+   * 进程级错误钩子：框架层未捕获异常的最后防线（catch-all filter 只覆盖
+   * 请求帧内的同步/await 异常，进程级逃逸者到这里才被接住）。
+   * - uncaughtException：fatal 日志（结构化，kind 可区分来源）→ 完整优雅下线
+   *   （destroy 钩子逆序 → server.close）→ exit(1)。状态已不可信，退出是标准处置
+   * - unhandledRejection：只记录不退出——Node 15+ 默认行为是崩溃，注册处理器后
+   *   改为「记录 + 存活」，把处置权留给上层（如配合告警做热修复）
+   * 用 once 注册：避免同一致命错误重复触发处理器链。
+   */
+  private enableErrorHooks(): void {
+    process.once("uncaughtException", (err: Error) => {
+      this.logger.error(
+        { kind: "uncaughtException", err, message: err.message },
+        "process.fatal",
+      );
+      void this.close("uncaughtException").finally(() => process.exit(1));
+    });
+    process.once("unhandledRejection", (reason: unknown) => {
+      this.logger.error(
+        { kind: "unhandledRejection", err: reason },
+        "process.fatal",
+      );
+    });
   }
 
   /** 入口：从根模块沿 imports 走全图 → 预解析异步 factory → 预计算名册 → 收集路由 → 挂载 Koa */
@@ -294,6 +342,17 @@ export class Nest {
           ) as CanActivate)
         : ref,
     );
+    // 全局拦截器：与守卫同模式物化——洋葱链最外层（global → class → method）
+    this.globalInterceptors = this.globalInterceptorRefs.map((ref) =>
+      typeof ref === "function"
+        ? (this.resolver.resolveClassInstance(
+            ref as Constructor<MiniNestInterceptor>,
+            root,
+            this.resolver.collectRosters(root),
+            new Set(),
+          ) as MiniNestInterceptor)
+        : ref,
+    );
     const { localMiddleware, globalMiddleware } =
       this.collectMiddleware(modules);
     // 阶段四：路由注册 + 挂载（HTTP 层）
@@ -321,7 +380,14 @@ export class Nest {
         this.app.use(buildServeStaticMiddleware(config));
       }
     }
-    mountRoutes(this.app, routes, this.resolver, this.globalFilters, this.globalGuards);
+    mountRoutes(
+      this.app,
+      routes,
+      this.resolver,
+      this.globalFilters,
+      this.globalGuards,
+      this.globalInterceptors,
+    );
     // 阶段五：应用就绪钩子——全部就绪、尚未监听（listen 在 execute 之后才发生）
     for (const inst of this.bootstrapHooks) {
       if (typeof inst.onApplicationBootstrap === "function") {

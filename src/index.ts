@@ -20,11 +20,14 @@ import { runWithTrace } from "./modules/logger/trace.context";
 import session from "koa-session";
 import { join } from "path";
 import { RedisSessionStore } from "./modules/session/redis-session.store";
+import { TrafficInterceptor } from "./modules/metrics/metrics.interceptor";
 
 async function bootstrap() {
   const app = Nest.create(AppModule, {
     shutdownHooks: true,
+    errorHooks: true, // uncaughtException/unhandledRejection → fatal 日志（uncaught 走优雅下线后退出）
     globalFilters: [AllExceptionsFilter], // 全局 catch-all：整站异常统一出口
+    globalInterceptors: [TrafficInterceptor], // 全站流量采集（QPS/耗时/状态码 → /metrics）
   });
 
   // 底座层中间件（Koa 洋葱最外层）经 use() 透传给框架内部实例——

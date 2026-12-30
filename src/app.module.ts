@@ -33,6 +33,7 @@ import { AuthModule } from "./modules/auth/auth.module";
 import { SessionModule } from "./modules/session/session.module";
 import { PageModule } from "./modules/page/page.module";
 import { TokenScopeModule } from "./modules/token-scope/token-scope.module";
+import { MetricsModule } from "./modules/metrics/metrics.module";
 import { join } from "path";
 
 @Module({
@@ -67,6 +68,7 @@ import { join } from "path";
     SessionModule, // session 演示：机制在底座（koa-session），业务层 @Ctx() 拿 ctx.session
     PageModule, // view 层演示：方法级 @Render + session 登录态联动导航栏
     TokenScopeModule, // token 解析五场景演示：同名依赖注入时「注入的是哪一个」（/tokens/* 端点）
+    MetricsModule, // 可观测性：TrafficInterceptor（globalInterceptors 全站采集）+ /metrics 端点（Prometheus 格式）
     LoggerModule,
     ConfigModule.forRoot({
       isGlobal: true,

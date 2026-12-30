@@ -86,6 +86,8 @@ curl http://localhost:3000/tokens/first-export && curl http://localhost:3000/tok
 | `app.setViewEngine('ejs')` | 启动期 | 声明模板引擎：内部收编 koa-views（支持 `{ engine, root, map }`，如 `map: { html: "ejs" }`） |
 | `app.useStaticAssets(dir)` / `ServeStaticModule.forRoot(...)` | 启动期/模块 | 静态托管双形态：命令式门面 / 声明式模块（内部收编 koa-static，支持 `serveRoot` 前缀） |
 | `app.useGlobalGuards(...)` / `globalGuards` 选项 | 启动期 | 全局守卫：全站生效（执行序 **global → class → method**），声明式/命令式双形态 |
+| `app.useGlobalInterceptors(...)` / `globalInterceptors` 选项 | 启动期 | 全局拦截器：洋葱链最外层（流量采集等全站横切），声明式/命令式双形态 |
+| `errorHooks: true` | 启动期 | 进程级错误钩子：uncaughtException/unhandledRejection → 结构化 fatal 日志（uncaught 走优雅下线后退出，rejection 记录不退出） |
 
 启动形态：
 
@@ -122,6 +124,7 @@ await app.close();                       // destroy 逆序 → beforeShutdown �
 - **视图层**：`@Render` 方法级装饰器（返回值即模板 locals，对齐真 Nest）+ `app.setViewEngine('ejs')` 门面（koa-views 收编，`map` 支持扩展名映射如 `.html` 模板走 ejs 引擎）+ `ServeStaticModule.forRoot` 声明式静态托管 / `useStaticAssets` 命令式门面（koa-static 收编）；模板根目录 dist 相对不受 cwd 影响
 - **multi providers**：同 token 多条 `multi: true` 定义按声明序聚合成数组注入（useValue/useFactory/useClass/useExisting 全形态支持）；聚合是模块局部语义（不跨模块 exports）；混用 multi 与非 multi → 启动 fail-fast；跨遍工作区保证「半成品永不进容器」——容器条目要么不存在要么完整终态
 - **token 解析确定性**：同名 token 按可见性链分派——自有 providers 最优先 → imports 名册首个命中（first-wins）→ 全未命中 fail-fast；同模块重复注册非 multi 同 token / 混用歧义 → 启动报错；防环 chain 完成即出链（兄弟模块同名 token 不误报）
+- **可观测性（流量 + 错误）**：`globalInterceptors` / `useGlobalInterceptors` 全局拦截器出口 + `MetricsModule` 能力包——`TrafficInterceptor` 全站采集 QPS/耗时直方图/状态码分布（res finish 事件取终态状态码、路由模板做标签防基数爆炸），`MetricsRegistry` 进程内聚合，`/metrics` 端点吐 Prometheus 文本格式；`errorHooks: true` 接管 uncaughtException/unhandledRejection——结构化 fatal 日志（含 traceId 关联），uncaught 走完整优雅下线后 exit(1)、rejection 记录不退出
 - **配置模块**：`ConfigModule.forRoot` + `ConfigService`——dotenv 加载 `.env`（先命中先用，环境变量不覆盖已有）、`registerAs` 命名空间折叠、点路径 `get`、进程内缓存；`isGlobal: true` 全局可注入
 - **数据库接入（Prisma）**：`DBModule.forRootAsync` 的 useFactory 注入 ConfigService 取值，经 driver adapter（`@prisma/adapter-mariadb`）构造 `PrismaClient` 单例——Prisma 7 无内置引擎，连接参数与池策略全部走 adapter；`$queryRaw` 作复杂 SQL 逃生舱
 - **循环依赖检测**：`chain` 集合贯穿递归，报错带完整链条（`A → B → A`）
@@ -181,7 +184,7 @@ src/
 │   ├── transient/           #   TRANSIENT scope 样本：import-context（瞬态批次缓冲）、import.service（第二注入点）、controller + module
 │   ├── cache/               #   Redis 声明式缓存能力包：redis.providers（ioredis useFactory 装配 + RedisCacheRepo 容错门面）、cache.decorators（@CacheKey/@CacheTTL prototype 记账）、cache.interceptor（命中短路/回写 + x-cache 头）、cache.controller（MISS→HIT 对照实验 + 手动失效）、cache.module（exports 三形态）
 │   └── database/            #   db.module（PrismaClient 经 driver adapter 装配）/ db.repository（ORM 数据访问层）/ db.controller（CRUD 演示端点）/ db.dto
-├── tests/                   # node:test 用例 105 个：模块隔离 / global / token / multi providers / 守卫 / 校验 / 管道 / 拦截器 / 过滤器 / 生命周期 / 日志 / 认证 / session / RBAC / globalGuards / view / 门面 / token 解析
+├── tests/                   # node:test 用例 113 个：模块隔离 / global / token / multi providers / 守卫 / 校验 / 管道 / 拦截器 / 过滤器 / 生命周期 / 日志 / 认证 / session / RBAC / globalGuards / globalInterceptors / view / metrics / error hooks
 └── examples/                # 装饰器示例（01 → 07）
 ```
 
@@ -235,7 +238,10 @@ src/
 - 视图层：`@Render` 方法级（返回值即 locals）+ `setViewEngine` 门面（koa-views 收编，map 扩展名映射）+ `ServeStaticModule.forRoot` 声明式 / `useStaticAssets` 命令式静态托管
 - multi providers：同 token 多条 `multi: true` 声明序聚合注入，跨遍工作区保终态；混用 / 重复注册 fail-fast
 - token 解析：同名 token 可见性链分派（自有优先 → 名册 first-wins → fail-fast），确定性有保障
-- 测试：node:test 覆盖模块隔离、global 单例、防环、token、multi providers、守卫、校验、管道、拦截器、过滤器、生命周期、日志、认证、session、RBAC、view 全链路（105 用例）
+- 全局拦截器：`globalInterceptors` 声明式 / `useGlobalInterceptors` 命令式（execute 后 fail-fast），洋葱链最外层；`ctx.state.route.url` 提供路由模板
+- 流量监控：`MetricsModule`（TrafficInterceptor + MetricsRegistry + /metrics Prometheus 端点），QPS/耗时直方图/状态码/错误计数全站采集
+- 进程级错误钩子：`errorHooks: true` 接管 uncaughtException/unhandledRejection，结构化 fatal 日志
+- 测试：node:test 覆盖模块隔离、global 单例、防环、token、multi providers、守卫、校验、管道、拦截器、过滤器、生命周期、日志、认证、session、RBAC、view、metrics、error hooks 全链路（113 用例）
 
 ### ⬜ 规划中
 
@@ -256,7 +262,7 @@ src/
 - [ ] 动态权限：`@RequirePermission` + `PermissionGuard`（权限点 / 角色双层模型——代码声明权限点、DB 管理角色分配，对齐 CASL 能力比对方向）
 - [ ] 缓存层补全：`@CacheEvict` 声明式失效装饰器、多级缓存、缓存失效策略、分布式锁（基础声明式缓存已落地，见上）
 - [ ] 限流与安全：接口限流、防重放、请求签名
-- [ ] 可观测性：健康检查探针、metrics 指标暴露、慢查询监控
+- [ ] 可观测性补全：健康检查探针、告警联动（5xx 率阈值）、慢查询监控（流量采集 + /metrics 已落地，见上）
 - [ ] 异步任务：定时任务调度、消息队列对接、任务重试与死信处理
 - [ ] 部署工程化：多环境配置、Docker 化、优雅停机、进程守护
 
