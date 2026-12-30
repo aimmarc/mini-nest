@@ -30,3 +30,4 @@ export * from "./aop/interceptor";
 export * from "./aop/filter";
 
 export * from "./config/module";
+export { ConfigService } from "./config/service";

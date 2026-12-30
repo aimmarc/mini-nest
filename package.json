@@ -1,6 +1,6 @@
 {
   "name": "mini-nestjs",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "手写迷你 NestJS：装饰器 + reflect-metadata + Koa 的轻量 IoC/Web 框架，Nest 风格 API（DI、路由装饰器、multi providers、守卫/拦截器/管道、RBAC、视图层）",
   "license": "MIT",
   "author": "aimmarc",
@@ -33,8 +33,6 @@
     "build": "tsc",
     "build:pkg": "tsc -p tsconfig.npm.json",
     "prepack": "npm run build:pkg",
-    "start": "npm run build && node dist/index.js",
-    "serve": "npm run build && node dist/index.js serve",
     "test": "npm run build && node --test \"dist/tests/*.test.js\"",
     "ex": "npm run build && node"
   },
@@ -58,20 +56,12 @@
     }
   },
   "devDependencies": {
-    "@prisma/adapter-mariadb": "^7.10.1",
-    "@prisma/client": "^7.10.1",
     "@types/ejs": "^3.1.5",
     "@types/koa-bodyparser": "^4.3.13",
     "@types/koa-static": "^4.0.4",
     "@types/koa-views": "^2.0.4",
     "@types/node": "^22.10.0",
     "ejs": "^7.0.2",
-    "ioredis": "^6.2.0",
-    "koa-session": "^7.0.2",
-    "mysql2": "^3.27.0",
-    "pino": "^10.4.0",
-    "prisma": "^7.10.0",
-    "typescript": "^5.7.0",
-    "uuid": "^14.0.3"
+    "typescript": "^5.7.0"
   }
 }
