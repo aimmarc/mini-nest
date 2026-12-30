@@ -1,6 +1,6 @@
 # mini-nest
 
-从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入、模块隔离、动态模块、配置体系、路由装饰器、守卫与参数管道、类中间件、拦截器、异常过滤器、生命周期钩子、注入作用域、循环依赖检测，外加生态能力包：Redis 声明式缓存。
+从零手写的迷你 NestJS：**装饰器 + `reflect-metadata` + Koa**，不依赖任何框架代码，用千余行源码复刻 Nest 的核心机制——IoC 容器、依赖注入（含 multi providers）、模块隔离、动态模块、配置体系、路由装饰器、守卫（局部 + 全局）与参数管道、类中间件、拦截器、异常过滤器、生命周期钩子、注入作用域、循环依赖检测、统一日志体系（traceId 链路）、认证与 RBAC（JWT / session 双方案）、视图层（模板引擎 + 静态托管门面），外加生态能力包：Redis 声明式缓存。
 
 ## 快速开始
 
@@ -39,6 +39,25 @@ curl -i http://localhost:3000/cache/time   # x-cache: MISS，记下 now
 curl -i http://localhost:3000/cache/time   # x-cache: HIT，now 不变（10s TTL）
 curl http://localhost:3000/cache/raw       # 对照组：无标记每次执行（其实有 key，走默认 60s）
 curl -X POST http://localhost:3000/cache/evict && curl -i http://localhost:3000/cache/time   # 手动失效回到 MISS
+
+# 统一日志 + JWT 认证：登录签发 token（payload 含 role）→ 访问受保护端点
+curl -X POST http://localhost:3000/auth/login \
+     -H "content-type: application/json" -d '{"username":"aimmarc","password":"123456"}'
+TOKEN=<上一步返回的 token>
+curl http://localhost:3000/auth/me -H "Authorization: Bearer $TOKEN"            # 认证通过，ALS 里取 user
+curl http://localhost:3000/auth/admin/stats -H "Authorization: Bearer $TOKEN"   # RBAC：admin 角色 → 200
+
+# session 双方案：登录写 session → 同构守卫受保护端点（AuthGuard("session") 按名切换）
+curl -X POST http://localhost:3000/session/login -c cookies.txt
+curl http://localhost:3000/session/me -b cookies.txt
+
+# 视图层：@Render 服务端渲染（session 登录态联动导航栏）+ 声明式静态托管
+curl -i http://localhost:3000/pages/users
+curl -i http://localhost:3000/assets/style.css
+
+# token 解析五场景：同名 token 互不可见 / 自有优先 / 名册首个命中 / multi 聚合
+curl http://localhost:3000/tokens/alpha && curl http://localhost:3000/tokens/own-first
+curl http://localhost:3000/tokens/first-export && curl http://localhost:3000/tokens/strategies
 ```
 
 > ⚠️ `emitDecoratorMetadata` 只有 `tsc` 支持（esbuild / tsx 均不支持），所以本项目用 `tsc` 编译后运行，不要换打包器。
@@ -57,20 +76,31 @@ curl -X POST http://localhost:3000/cache/evict && curl -i http://localhost:3000/
 | `@UseGuards(...)` | 类/方法 | 准入守卫：类引用（走 DI 实例化）或实例双形态，顺序执行 + 短路拒绝 |
 | `@UseInterceptors(...)` | 类/方法 | 环绕拦截器：`intercept(ctx, next)` 两段式——`await next()` 前拿请求、后拿响应，可改写返回值（RxJS 语义的函数式对应物） |
 | `@Catch(...types)` / `@UseFilters(...)` | 类/方法 | 异常过滤器：`@Catch` 声明接哪些异常类型（空参 = catch-all），`@UseFilters` 类级/方法级挂载，`catch(exception, ctx)` 直写 Koa 响应 |
+| `AuthGuard('jwt' / 'session')` | 类/方法 | 认证守卫工厂（对标 `@nestjs/passport`）：按名取策略 authenticate，产物挂 `ctx.state.user` + ALS；`@Public()` 方法/类级豁免；`JwtAuthGuard` / `SessionAuthGuard` 为项目内共享出口 |
+| `@Roles('admin')` | 类/方法 | RBAC 授权声明：与 `RolesGuard` 配套，方法级优先类级兜底；未声明放行（授权增量收紧），角色不符 403 |
+| `@Ctx()` | 参数 | 注入 Koa 原生 ctx——Koa 生态兼容门户（koa-session 等生态包经此取用） |
+| `@Render('view')` | 方法 | 服务端渲染：返回值即模板 locals，底座 koa-views 渲染（引擎经 `setViewEngine` 声明） |
 | `@CacheKey / @CacheTTL` | 方法 | 声明式缓存元数据（应用层能力包）：key 支持字符串或 `(ctx) => string` 动态拼装，TTL 按秒（缺省 60s）；与 `@UseInterceptors(CacheInterceptor)` 配套使用 |
 | `MiniNestModule.configure` | 模块类方法 | 中间件登记入口：`consumer.apply(...).exclude(...).forRoutes(...)` 链式声明 |
+| `app.useLogger(logger)` | 启动期 | 换框架日志槽：接管框架内部日志（DI logger 就绪后调用，装配期由 ConsoleLogger 兜底） |
+| `app.setViewEngine('ejs')` | 启动期 | 声明模板引擎：内部收编 koa-views（支持 `{ engine, root, map }`，如 `map: { html: "ejs" }`） |
+| `app.useStaticAssets(dir)` / `ServeStaticModule.forRoot(...)` | 启动期/模块 | 静态托管双形态：命令式门面 / 声明式模块（内部收编 koa-static，支持 `serveRoot` 前缀） |
+| `app.useGlobalGuards(...)` / `globalGuards` 选项 | 启动期 | 全局守卫：全站生效（执行序 **global → class → method**），声明式/命令式双形态 |
 
 启动形态：
 
 ```ts
 // 对齐真 Nest：框架内部建 Koa，用户不碰实例；use = 底座中间件，listen = 装配 + 监听
 const app = Nest.create(AppModule, {
-  shutdownHooks: true,               // SIGTERM/SIGINT → 优雅下线（默认关）
-  globalFilters: [AllExceptionsFilter], // 全局 catch-all 殿后兜底
+  shutdownHooks: true,                   // SIGTERM/SIGINT → 优雅下线（默认关）
+  globalFilters: [AllExceptionsFilter],  // 全局 catch-all 殿后兜底
+  globalGuards: [JwtAuthGuard],          // 全站默认鉴权 + @Public 豁免（守卫自身语义，框架不特殊化）
 });
 app.use(async (ctx, next) => { /* Koa 洋葱最外层 */ await next(); });
+app.setViewEngine("ejs");                // 模板引擎（koa-views 收编进框架门面）
 await app.listen(3000);
-await app.close();                   // destroy 逆序 → beforeShutdown → server.close → onApplicationShutdown
+app.useLogger(app.get(LoggerService));   // 换日志槽：此后框架日志走统一 LoggerService
+await app.close();                       // destroy 逆序 → beforeShutdown → server.close → onApplicationShutdown
 ```
 
 运行时能力：
@@ -86,6 +116,12 @@ await app.close();                   // destroy 逆序 → beforeShutdown → se
 - **生命周期钩子**：`onModuleInit / onApplicationBootstrap / onModuleDestroy / beforeApplicationShutdown / onApplicationShutdown` 五钩子，约定方法名 + prototype 检测（无装饰器）；启动沿模块图深度序逐个 `await`，关闭逆序；启动期强制实例化所有 providers（孤岛 provider 钩子才能跑，急切模型 fail-fast）；`Nest.create(…, { shutdownHooks: true })` 接管 SIGTERM/SIGINT 优雅下线
 - **注入作用域**：`Scope.DEFAULT`（全站单例）/ `Scope.REQUEST`（每请求重建 + 请求内同一）/ `Scope.TRANSIENT`（每个注入点新实例、零共享）。启动期 `effectiveScope` 沿 `design:paramtypes` 元数据递归探测**传染**——子树含非 DEFAULT 的 controller 自动转为 deferred 配方（路由表只存类引用），请求命中时 `resolveForRequest` 带着随行包裹（ctx + per-request cache）现场建树，请求帧结束实例随 GC 消亡；`@Inject(REQUEST)` 在请求期被框架投递当前 ctx，启动期撞上即 fail-fast；**单例依赖请求级/瞬态、AOP 层声明非 DEFAULT、`useClass` 指向非 DEFAULT** 全部启动期报错（比真 Nest 的静默降级更严格）。样本：`modules/request`（REQUEST token + 请求内同一）、`modules/transient`（注入点隔离）
 - **Redis 声明式缓存**：路线一「拦截器承载」——`@UseInterceptors(CacheInterceptor)` + `@CacheKey` + `@CacheTTL(秒)`，API 形状严格对齐 `@nestjs/cache-manager`。命中短路返回缓存值、miss 执行 handler 后回写（`SETEX`），响应头 `x-cache: HIT/MISS` 可观测；key 解析对齐 `trackBy` 短路顺序——**声明制压过方法缺省**：声明 `@CacheKey` 的方法不限 HTTP 方法（POST 查询缓存合法，key 须拼入 body），未声明才对 GET 走 URL 缺省 key（含 query）、写路径放行；key 自动加 `mini:cache:` 前缀，TTL 缺省 60s。**关键时序**：拦截器执行在 handler 链之前，"请求期打标"行不通——改为声明期往 prototype 记元数据 + 框架分发期把 `{ controller, handler }` 转投 `ctx.state.route` + 拦截器回查（与 `@Param` 记账机制同构）。Redis 客户端经 `useFactory` async 装配真 `ioredis`，容错门面 `RedisCacheRepo` 支持命令式 `get/setex/del`（写路径主动失效，`@CacheEvict` 的命令式对应物）。三种消费形态：声明式（controller 方法三装饰器）、命令式（注入 repo）、原生 token（注入 `REDIS_CLIENT`）。样本：`modules/cache`（含 POST /cache/search 查询缓存对照实验）+ `modules/user` 的 userinfo 动态 key（按 query 独立缓存）
+- **统一日志体系**：`LoggerService` 四级日志 + ALS traceId 链路追踪 + 结构化 JSON + Error 展平；框架日志槽位四层防线——编译期接口契约（`LoggerContract`）→ DI 装配 → 启动 fail-fast → logger 自身永不抛；启动期 `ConsoleLogger` 内置兜底、`app.useLogger()` 换槽（对齐真 Nest 静态槽位模式）；ALS 请求上下文总线（traceId + user）让 Service/Logger 任意层可取
+- **认证与 RBAC**：`AuthGuard('jwt')` 工厂守卫 + `@Public()` 豁免 + 策略注册表（passport 同款按名注册，手写 HS256 验签）；`SessionStrategy` 让 session 与 JWT 同构切换（双凭据互不通用）；RBAC——`@Roles` 方法/类双档 + `RolesGuard` 角色比对（未声明放行、无认证 401、角色不符 403）；守卫链执行序 **global → class → method**（`globalGuards` 选项 / `useGlobalGuards` 命令式），401/403 两级语义分层由顺序保证
+- **session 会话**：koa-session 挂框架底座（`app.koa` 实例级出口），`RedisSessionStore` 外部 store——`sess:` 键前缀隔离 + TTL 对齐 + 惰性工厂复用连接 + 读取失败 fail-open；登出失效语义依赖外部 store（cookie-embedded 模式做不到）
+- **视图层**：`@Render` 方法级装饰器（返回值即模板 locals，对齐真 Nest）+ `app.setViewEngine('ejs')` 门面（koa-views 收编，`map` 支持扩展名映射如 `.html` 模板走 ejs 引擎）+ `ServeStaticModule.forRoot` 声明式静态托管 / `useStaticAssets` 命令式门面（koa-static 收编）；模板根目录 dist 相对不受 cwd 影响
+- **multi providers**：同 token 多条 `multi: true` 定义按声明序聚合成数组注入（useValue/useFactory/useClass/useExisting 全形态支持）；聚合是模块局部语义（不跨模块 exports）；混用 multi 与非 multi → 启动 fail-fast；跨遍工作区保证「半成品永不进容器」——容器条目要么不存在要么完整终态
+- **token 解析确定性**：同名 token 按可见性链分派——自有 providers 最优先 → imports 名册首个命中（first-wins）→ 全未命中 fail-fast；同模块重复注册非 multi 同 token / 混用歧义 → 启动报错；防环 chain 完成即出链（兄弟模块同名 token 不误报）
 - **配置模块**：`ConfigModule.forRoot` + `ConfigService`——dotenv 加载 `.env`（先命中先用，环境变量不覆盖已有）、`registerAs` 命名空间折叠、点路径 `get`、进程内缓存；`isGlobal: true` 全局可注入
 - **数据库接入（Prisma）**：`DBModule.forRootAsync` 的 useFactory 注入 ConfigService 取值，经 driver adapter（`@prisma/adapter-mariadb`）构造 `PrismaClient` 单例——Prisma 7 无内置引擎，连接参数与池策略全部走 adapter；`$queryRaw` 作复杂 SQL 逃生舱
 - **循环依赖检测**：`chain` 集合贯穿递归，报错带完整链条（`A → B → A`）
@@ -104,9 +140,10 @@ await app.close();                   // destroy 逆序 → beforeShutdown → se
 src/
 ├── libs/nest/               # 框架本体
 │   ├── core/                #   按职责拆分：
-│   │   ├── executor.ts      #     Nest 类：模块图登记 → 名册预计算 → 物化 → 挂载编排
-│   │   ├── resolver.ts      #     运行时 DI 引擎（token 物化 + 类依赖解析 + 容器状态）
-│   │   ├── router.ts        #     HTTP 层（路由注册 / 守卫·拦截器·过滤器解析 / Koa 挂载 / 路径匹配 / 请求期链）
+│   │   ├── executor.ts      #     Nest 类：模块图登记 → 名册预计算 → 物化 → 挂载编排（+ 日志槽位 / 门面 API / 全局守卫物化）
+│   │   ├── resolver.ts      #     运行时 DI 引擎（token 物化 + 类依赖解析 + multi 聚合 + 容器状态）
+│   │   ├── router.ts        #     HTTP 层（路由注册 / 守卫·拦截器·过滤器解析 / @Render 分发 / Koa 挂载 / 请求期链）
+│   │   ├── logger.ts        #     ConsoleLogger 内置兜底（框架日志静态槽）
 │   │   ├── middleware.ts    #     中间件收集器（链式 consumer）+ 路由匹配 + DI 物化
 │   │   ├── validator.ts     #     参数校验（DTO 三通道 + HttpError）
 │   │   ├── pipes.ts         #     参数管道（applyPipes 纯函数）
@@ -119,7 +156,7 @@ src/
 │   ├── config/              #   module.ts（ConfigModule.forRoot + registerAs）、service.ts（ConfigService）
 │   ├── ioc/                 #   container.ts（模块容器）、module.ts（登记边界 + @Global）
 │   ├── di/injectable.ts     #   @Injectable / @Inject
-│   ├── http/                #   controller.ts、route.ts、param.ts（Web 层装饰器）
+│   ├── http/                #   controller.ts、route.ts、param.ts（Web 层装饰器）、render.ts（@Render）、serve-static.ts（ServeStaticModule）
 │   ├── types.ts             #   公共类型 + 元数据 key（METADATA_KEYS）
 │   └── index.ts             #   barrel 出口
 ├── app.module.ts            # 根模块（useValue / useFactory / useClass / 类 token / 动态模块装配样本）
@@ -131,15 +168,20 @@ src/
 ├── modules/                 # 演示业务模块
 │   ├── user/                #   controller / service / dto（class-validator 校验）/ pipes（参数管道样本）；userinfo 挂声明式缓存（动态 key 按 query 独立）
 │   ├── menu/                #   menu.module / menu.service
-│   ├── logger/              #   logger.module（@Global 全局依赖样本）+ 两个 service
+│   ├── logger/              #   logger.module（@Global 全局依赖样本）+ trace.context（ALS 请求上下文：traceId + user）+ logger.service（四级日志 + traceId + 结构化 JSON）
+│   ├── auth/                #   认证模块：auth.guard（AuthGuard 工厂 + JwtAuthGuard/SessionAuthGuard）、jwt.strategy / session.strategy（策略注册表）、jwt.util（手写 HS256）、public.decorator（@Public）、roles.decorator / roles.guard（RBAC）、auth.controller（登录 + /auth/admin/stats 演示）
+│   ├── session/             #   session 演示：controller（login/whoami/logout/me + 守卫样本）、redis-session.store（sess: 前缀 + TTL 对齐 + fail-open）
+│   ├── page/                #   view 层演示：/pages/home、/pages/users（@Render + session 登录态联动导航栏）
+│   ├── token-scope/         #   token 解析五场景演示：同名互不可见 / 自有优先 / 名册首中 / multi 聚合（/tokens/* 端点）
 │   ├── guard/               #   ControllerGuard（守卫样本：类作 token + @Inject 注入）
+│   ├── idempotent/          #   幂等键演示模块
 │   ├── interceptor/         #   transform.interceptor.ts（响应统一包装样本）
 │   ├── filter/              #   all-exceptions.filter.ts（全局 catch-all 兜底样本）
 │   ├── request/             #   REQUEST scope 样本：request.provider（@Inject(REQUEST) 注 ctx）、request-cache（无 ctx 的请求级）、request-context.service（验证请求内同一）、controller + module
 │   ├── transient/           #   TRANSIENT scope 样本：import-context（瞬态批次缓冲）、import.service（第二注入点）、controller + module
 │   ├── cache/               #   Redis 声明式缓存能力包：redis.providers（ioredis useFactory 装配 + RedisCacheRepo 容错门面）、cache.decorators（@CacheKey/@CacheTTL prototype 记账）、cache.interceptor（命中短路/回写 + x-cache 头）、cache.controller（MISS→HIT 对照实验 + 手动失效）、cache.module（exports 三形态）
 │   └── database/            #   db.module（PrismaClient 经 driver adapter 装配）/ db.repository（ORM 数据访问层）/ db.controller（CRUD 演示端点）/ db.dto
-├── tests/                   # node:test 用例（模块隔离 / global / token / 守卫 / 校验 / 管道 / 拦截器 / 过滤器 / 生命周期）
+├── tests/                   # node:test 用例 105 个：模块隔离 / global / token / multi providers / 守卫 / 校验 / 管道 / 拦截器 / 过滤器 / 生命周期 / 日志 / 认证 / session / RBAC / globalGuards / view / 门面 / token 解析
 └── examples/                # 装饰器示例（01 → 07）
 ```
 
@@ -185,26 +227,35 @@ src/
 - ORM 接入（Prisma 7）：`db pull` 内省存量库生成 schema → `generate` 产出类型化 client；`DBModule.forRootAsync` 工厂经 driver adapter 构造 `PrismaClient` 单例（adapter 参数来自 ConfigService）；Repository 层 `create / findMany / count / findUnique / $queryRaw` 全类型推导；CRUD 演示端点真库冒烟通过（BigInt 序列化等驱动差异已处理）
 - Redis 声明式缓存：`@CacheKey`（字符串 / `(ctx)=>string` 动态 key）+ `@CacheTTL(秒)` + `CacheInterceptor` 命中短路/miss 回写，`x-cache` 响应头可观测，TTL 缺省 60s、key 统一 `mini:cache:` 前缀；key 解析对齐 Nest `trackBy`——声明 key 的方法不限 HTTP 方法（POST 查询缓存，key 须含 body），未声明对 GET 走 URL 缺省 key、写路径放行；`ioredis` 经 `useFactory` async 装配，`RedisCacheRepo` 容错门面支持命令式 `get/setex/del`（写路径主动失效）；声明式 / 命令式 / 原生 token 三种消费形态齐备，跨模块消费（userinfo 按 query 动态 key）冒烟通过
 - 路由：方法级装饰器、参数级取值、路径前缀、异步 handler、统一错误兜底（HttpError 状态码 + 500 兜底）
-- 测试：node:test 覆盖模块隔离、global 单例、防环、token、守卫、校验、管道全链路
+- 统一日志体系：`LoggerService` 四级日志 / traceId 链路（ALS）/ 结构化 JSON / Error 展平，`implements LoggerContract` 编译期契约；框架槽位——启动期 ConsoleLogger 兜底、`useLogger()` 换槽、logger 自身永不抛
+- 认证：`AuthGuard('jwt')` 工厂 + `@Public` 豁免 + 策略注册表（手写 HS256 + timingSafeEqual），ALS 请求上下文（traceId + user）任意层可取；`SessionStrategy` session 同构接入（双凭据互不通用）
+- RBAC：`@Roles` 方法/类双档 + `RolesGuard`（方法级优先类级兜底、未声明放行、401/403 分层）；JWT payload / session 登录态下发 role
+- 全局守卫：`NestCreateOptions.globalGuards` 声明式 + `useGlobalGuards` 命令式（execute 后 fail-fast），守卫链 global → class → method
+- session：koa-session 底座集成 + `RedisSessionStore` 外部 store（键前缀隔离 / TTL 对齐 / 惰性工厂 / fail-open），`app.koa` 生态出口 + `@Ctx()` 参数门户
+- 视图层：`@Render` 方法级（返回值即 locals）+ `setViewEngine` 门面（koa-views 收编，map 扩展名映射）+ `ServeStaticModule.forRoot` 声明式 / `useStaticAssets` 命令式静态托管
+- multi providers：同 token 多条 `multi: true` 声明序聚合注入，跨遍工作区保终态；混用 / 重复注册 fail-fast
+- token 解析：同名 token 可见性链分派（自有优先 → 名册 first-wins → fail-fast），确定性有保障
+- 测试：node:test 覆盖模块隔离、global 单例、防环、token、multi providers、守卫、校验、管道、拦截器、过滤器、生命周期、日志、认证、session、RBAC、view 全链路（105 用例）
 
 ### ⬜ 规划中
 
 **框架层**
 
-- [ ] multi providers：同 token 多值聚合（`useValue` 之外的 `@Inject` 数组语义）
+- [ ] Reflector：元数据统一读口（`getAllAndOverride` / `getAllAndMerge` 双级语义，收编 @Roles / @Public / @Render 的裸 Reflect 调用）
+- [ ] `createParamDecorator`：自定义参数装饰器工厂（`@CurrentUser()` 等——参数位元数据 + ExecutionContext 提取回调）
 - [ ] 循环依赖解析：`forwardRef` 占位实例 + 延迟解引用（当前只做检测）
 - [ ] `@Optional()` 可选依赖（token 缺失注入 undefined，integrity 放行）
 - [ ] 全局注册 token 化：`APP_INTERCEPTOR` / `APP_FILTER` 聚合 provider（当前经 `Nest.create` 选项表达）
-- [ ] 静态资源、响应序列化约定
+- [ ] HTTP 适配器抽象：`AbstractHttpAdapter` 契约层显式化（当前 Koa 底座写死在「单一适配器内部」，view 门面已是其门面形态）
+- [ ] 响应序列化约定
 
 **服务端生态**
 
 - [ ] ORM 对照实验：TypeORM（forRootAsync / forFeature 装饰器实体形态，复刻 @nestjs/typeorm 装配模式）
 - [ ] 数据建模：migration 迁移管理、实体关系（一对一 / 一对多 / 多对多）
+- [ ] 动态权限：`@RequirePermission` + `PermissionGuard`（权限点 / 角色双层模型——代码声明权限点、DB 管理角色分配，对齐 CASL 能力比对方向）
 - [ ] 缓存层补全：`@CacheEvict` 声明式失效装饰器、多级缓存、缓存失效策略、分布式锁（基础声明式缓存已落地，见上）
-- [ ] 会话与认证：session / JWT 双方案、 RBAC 权限模型、接口鉴权守卫
 - [ ] 限流与安全：接口限流、防重放、请求签名
-- [ ] 日志体系：结构化日志、请求链路 traceId、日志分级与落盘
 - [ ] 可观测性：健康检查探针、metrics 指标暴露、慢查询监控
 - [ ] 异步任务：定时任务调度、消息队列对接、任务重试与死信处理
 - [ ] 部署工程化：多环境配置、Docker 化、优雅停机、进程守护
